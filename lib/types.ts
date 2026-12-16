@@ -1,0 +1,135 @@
+import type { ShapeId } from "./shapes";
+import type { Texture } from "./shell";
+
+/** Engine settings passed to image-to-svg. */
+export interface TraceOpts {
+  colors: number; blur: number; minArea: number; antialias: boolean; aaRadius: number;
+  mode: "curves" | "lines" | "pixel"; tolerance: number; cornerAngle: number; smoothing: number;
+  precision: number; alphaThreshold: number; stacking: "stacked" | "cutout"; seed: number;
+}
+export type TracePreset = "cartoon" | "logo" | "photo" | "poster" | "ink" | "lowpoly" | "pixel";
+export const TRACE_PRESETS: Record<TracePreset, { label: string; o: Partial<TraceOpts> & { maxSize: number } }> = {
+  cartoon: { label: "Cartoon", o: { antialias: true, colors: 10, blur: 0, minArea: 14, maxSize: 900, mode: "curves", tolerance: 1, cornerAngle: 70, smoothing: 1 } },
+  logo: { label: "Logo", o: { antialias: true, colors: 6, blur: 0, minArea: 18, maxSize: 1000, mode: "curves", tolerance: 0.8, cornerAngle: 60, smoothing: 1 } },
+  photo: { label: "Photo", o: { antialias: true, colors: 14, blur: 1, minArea: 30, maxSize: 700, mode: "curves", tolerance: 1.5, cornerAngle: 100, smoothing: 2 } },
+  poster: { label: "Poster", o: { antialias: true, colors: 5, blur: 2, minArea: 40, maxSize: 800, mode: "curves", tolerance: 1.6, cornerAngle: 80, smoothing: 2 } },
+  ink: { label: "Ink", o: { antialias: true, colors: 2, blur: 0, minArea: 10, maxSize: 1000, mode: "curves", tolerance: 0.7, cornerAngle: 60, smoothing: 1 } },
+  lowpoly: { label: "Low-poly", o: { antialias: true, colors: 8, blur: 1, minArea: 40, maxSize: 700, mode: "lines", tolerance: 3, cornerAngle: 60, smoothing: 1 } },
+  pixel: { label: "Pixel", o: { antialias: false, colors: 16, blur: 0, minArea: 0, maxSize: 160, mode: "pixel" } },
+};
+export const BASE_TRACE: TraceOpts = {
+  colors: 10, blur: 0, minArea: 14, antialias: true, aaRadius: 1, mode: "curves", tolerance: 1, cornerAngle: 70,
+  smoothing: 1, precision: 2, alphaThreshold: 128, stacking: "stacked", seed: 7,
+};
+
+export interface Swatch { r: number; g: number; b: number; count: number }
+/** Vectorised artwork. Layers are stacked: layer i covers every colour drawn above it. */
+export interface PieceEdit { idx: number; x: number; y: number; color?: string; lift?: number; hide?: boolean }
+
+export interface Artwork {
+  name: string;
+  source: "photo" | "vector" | "emoji" | "wordart" | "sticker";
+  src: string;            // data URL of the raster that was traced
+  width: number; height: number;
+  preset: TracePreset;
+  colors: number;          // requested colour count
+  smoothing: number;
+  palette: Swatch[];
+  borderLabel: number;
+  mapping: number[];       // palette index -> target index, -1 removed
+  layers: { idx: number; d: string }[];
+  recolor: Record<number, string>;
+  lift: Record<number, number>; // per colour extra height (mm)
+  /** edits to single pieces: a point inside the piece (in the traced picture's units) and what changed */
+  pieces?: PieceEdit[];
+  quantId: number;
+  dropBg: boolean;
+}
+
+export interface TextItem {
+  id: string; text: string; font: string; color: string;
+  size: number; x: number; y: number; rot: number;
+  height: number; spacing: number;
+  halo: number; haloColor: string;
+  surface: "lid" | "underside";
+  curve: number; // arc bend in degrees (0 = straight)
+}
+
+export type Mechanism = "dome" | "stem";
+export type ReliefStyle = "flat" | "steps" | "pop" | "inlay";
+
+export interface Design {
+  shape: {
+    id: ShapeId; size: number; lock: boolean; border: number; smooth: number;
+    sides: number; points: number; pinch: number; round: number; stretch: number; seed: number;
+    artScale: number; artX: number; artY: number; artRot: number;
+  };
+  texts: TextItem[];
+  shell: {
+    texture: Texture; depth: number; period: number; twist: number; wall: number; extra: number; soft: number;
+    band: boolean; bandHeight: number; skirt: boolean;
+    /** custom pattern tile (data URL) used when texture = "custom" */
+    custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number };
+  };
+  colors: { shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string };
+  relief: { style: ReliefStyle; height: number; step: number; lid: number; bevel: number; inset: number };
+  mech: { kind: Mechanism; auto: boolean; x: number; y: number };
+  charm: { on: boolean; angle: number; ring: number; hole: number; thick: number; lift: number };
+  under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
+  fit: { travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
+  bed: string;
+}
+
+export const uid = () => Math.random().toString(36).slice(2, 9);
+
+export const DEFAULT_DESIGN: Design = {
+  shape: { id: "traced", size: 42, lock: false, border: 2.6, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
+  texts: [],
+  shell: {
+    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, band: false, bandHeight: 3, skirt: false,
+    custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
+  },
+  colors: { shell: "#fdfcf8", lid: "#ef4444", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#ef4444", plate: "auto" },
+  relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0 },
+  mech: { kind: "stem", auto: true, x: 0, y: 0 },
+  charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
+  under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2 },
+  fit: { travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: false, autoGrow: true, preset: "standard" },
+  bed: "a1",
+};
+
+export const BEDS: { id: string; label: string; w: number; d: number }[] = [
+  { id: "a1", label: "Bambu A1 · P1 · X1", w: 256, d: 256 },
+  { id: "a1mini", label: "Bambu A1 mini", w: 180, d: 180 },
+  { id: "h2d", label: "Bambu H2D", w: 325, d: 320 },
+  { id: "mk4", label: "Prusa MK4 / Core One", w: 250, d: 210 },
+  { id: "mini", label: "Prusa MINI", w: 180, d: 180 },
+  { id: "ender", label: "Ender 3 / K1", w: 220, d: 220 },
+];
+
+export const SWATCHES = [
+  "#fdfcf8", "#f5f0e6", "#fde68a", "#fbbf24", "#fb923c", "#ef4444", "#f472b6", "#fbcfe8",
+  "#c4b5fd", "#8b5cf6", "#93c5fd", "#3b82f6", "#99f6e4", "#10b981", "#a3e635", "#7c4a2d",
+  "#a8a29e", "#57534e", "#1f2937", "#0b0b0f",
+];
+
+/** Load a saved design, filling any settings it predates. */
+export function migrateDesign(j: Partial<Design> | undefined): Design {
+  const d = { ...DEFAULT_DESIGN } as Design;
+  if (!j) return d;
+  for (const k of Object.keys(DEFAULT_DESIGN) as (keyof Design)[]) {
+    const v = (j as Record<string, unknown>)[k];
+    if (v === undefined) continue;
+    const base = DEFAULT_DESIGN[k];
+    (d as unknown as Record<string, unknown>)[k] = base && typeof base === "object" && !Array.isArray(base) ? { ...base, ...(v as object) } : v;
+  }
+  d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
+  return d;
+}
+
+/** Printer tolerance presets for the Fit tab. */
+export const FIT_PRESETS: Record<"snug" | "standard" | "loose", { label: string; hint: string; v: Partial<Design["fit"]> }> = {
+  snug: { label: "Snug", hint: "Well-tuned printer, tight parts", v: { skirtGap: 0.3, sockScale: 0.99, capScale: 0.99, seat: 0.3 } },
+  standard: { label: "Standard", hint: "Works for most printers", v: { skirtGap: 0.5, sockScale: 1, capScale: 1, seat: 0.4 } },
+  loose: { label: "Loose", hint: "Parts came out too tight", v: { skirtGap: 0.8, sockScale: 1.015, capScale: 1.015, seat: 0.5 } },
+};

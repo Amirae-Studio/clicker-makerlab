@@ -1,0 +1,337 @@
+"use client";
+import dynamic from "next/dynamic";
+import { useCallback, useEffect, useState } from "react";
+import {
+  Shapes, Type, Layers, Palette, Mountain, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, Cpu, ChevronDown, AlertTriangle, Sparkles, MousePointerClick, Expand, Minimize2,
+} from "lucide-react";
+import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit } from "@/lib/types";
+import { fileToDataUrl, makeArtwork } from "@/lib/vectorize";
+import { mmToArt } from "@/lib/build";
+import type { Picked, PickHit } from "./Viewport3D";
+import type { Paths } from "@/lib/geom";
+import { export3mf, exportStlZip, download } from "@/lib/export3mf";
+import { useHistory } from "./useHistory";
+import { useModel } from "./useModel";
+import { Btn, cx } from "./ui";
+import ArtworkPanel from "./ArtworkPanel";
+import ColourPop from "./ColourPop";
+import ClickerLoader from "./ClickerLoader";
+import Canvas2D from "./Canvas2D";
+import {
+  SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, DepthPanel, SwitchPanel, CharmPanel,
+  UndersidePanel, TolerancePanel, ProjectPanel, newText,
+} from "./panels";
+
+const Viewport3D = dynamic(() => import("./Viewport3D"), { ssr: false, loading: () => <div className="grid h-full place-items-center text-sm text-muted">Warming up the 3D view…</div> });
+
+type Tab = "art" | "shape" | "text" | "shell" | "palette" | "depth" | "switch" | "charm" | "under" | "fit" | "project";
+const I = "size-[18px]";
+/** rail groups, top to bottom */
+const GROUPS: { id: Tab; label: string; hint: string; icon: React.ReactNode }[][] = [
+  [
+    { id: "art", label: "Picture", hint: "Upload or make the artwork", icon: <ImagePlus className={I} /> },
+    { id: "shape", label: "Silhouette", hint: "Outline and size", icon: <Shapes className={I} /> },
+    { id: "text", label: "Lettering", hint: "Texts you can drag around", icon: <Type className={I} /> },
+  ],
+  [
+    { id: "shell", label: "Shell", hint: "Body wall and patterns", icon: <Layers className={I} /> },
+    { id: "palette", label: "Palette", hint: "Colours of every part", icon: <Palette className={I} /> },
+    { id: "depth", label: "Depth", hint: "How tall each colour stands", icon: <Mountain className={I} /> },
+  ],
+  [
+    { id: "switch", label: "Switch", hint: "Where the click switch sits", icon: <Keyboard className={I} /> },
+    { id: "charm", label: "Charm", hint: "Keychain loop", icon: <KeyRound className={I} /> },
+    { id: "under", label: "Underside", hint: "Text and feet on the bottom", icon: <FlipVertical2 className={I} /> },
+    { id: "fit", label: "Fit", hint: "Gaps for your printer", icon: <Ruler className={I} /> },
+  ],
+  [{ id: "project", label: "Project", hint: "Save, open, export", icon: <FolderOpen className={I} /> }],
+];
+const TABS = GROUPS.flat();
+
+export default function Studio() {
+  const h = useHistory({ design: DEFAULT_DESIGN, art: null });
+  const { design, art, setDesign, setArt } = h;
+  const [tab, setTab] = useState<Tab | null>("art");
+  const [view, setView] = useState<"3d" | "2d">("3d");
+  const [exploded, setExploded] = useState(true);
+  const [showSwitch, setShowSwitch] = useState(true);
+  const [slice, setSlice] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [name, setName] = useState("my-clicker");
+  const [locked, setLocked] = useState<Paths | null>(null);
+  const [bedOpen, setBedOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Picked>(null);
+
+  useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+
+  // all the heavy geometry runs in a web worker, so the page never freezes
+  const { model, building } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
+
+  /* eslint-disable react-hooks/set-state-in-effect -- capture the outline at the moment the footprint is frozen */
+  useEffect(() => {
+    if (design.shape.lock && !locked && model) setLocked(model.outline);
+    if (!design.shape.lock && locked) setLocked(null);
+  }, [design.shape.lock, locked, model]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  // the picked piece must still exist in the picture
+  const pick = art && picked && art.pieces?.[picked.piece]?.idx === picked.idx ? picked : null;
+  /** a click on the picture: open the card for exactly that piece */
+  const onPick = (hit: PickHit | null) => {
+    if (!hit || !art || !model?.artMap) { setPicked(null); return; }
+    // drop edits that never changed anything (keeps the list short)
+    const list = art.pieces ?? [], kept: PieceEdit[] = [], moved = new Map<number, number>();
+    list.forEach((e, i) => { if (e.color || e.lift || e.hide) { moved.set(i, kept.length); kept.push(e); } });
+    if (hit.piece !== undefined && moved.has(hit.piece)) {
+      if (kept.length !== list.length) setArt({ ...art, pieces: kept });
+      setPicked({ idx: hit.idx, piece: moved.get(hit.piece)! });
+      return;
+    }
+    const [x, y] = mmToArt(model.artMap, hit.x, hit.y);
+    setArt({ ...art, pieces: [...kept, { idx: hit.idx, x, y }] });
+    setPicked({ idx: hit.idx, piece: kept.length });
+  };
+  const animKey = `${art?.src.length ?? 0}:${art?.colors ?? 0}:${art?.preset ?? ""}`;
+
+  // a fresh picture goes straight onto the button
+  const onNewArt = useCallback((a: Artwork) => { setArt(a); setView("3d"); }, [setArt]);
+
+  // keyboard + paste
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input,textarea")) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) h.redo(); else h.undo(); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); h.redo(); }
+    };
+    const p = async (e: ClipboardEvent) => {
+      const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
+      if (!f) return;
+      setToast("Tracing your pasted picture…");
+      try { onNewArt(await makeArtwork(await fileToDataUrl(f), f.name || "pasted", "photo")); } catch { setToast("Couldn't read that picture"); }
+    };
+    window.addEventListener("keydown", k); window.addEventListener("paste", p);
+    return () => { window.removeEventListener("keydown", k); window.removeEventListener("paste", p); };
+  }, [h, onNewArt]);
+
+  const bed = BEDS.find((b) => b.id === design.bed) ?? BEDS[0];
+  const doExport = async () => {
+    if (!model) return;
+    setExporting(true);
+    try { download(await export3mf(model.parts, bed.w, bed.d, name), `${name || "clicker"}.3mf`); setToast("3MF ready — open it in Bambu Studio / Orca"); }
+    finally { setExporting(false); }
+  };
+  const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
+  const load = () => {
+    const i = document.createElement("input");
+    i.type = "file"; i.accept = ".json";
+    i.onchange = async () => {
+      const f = i.files?.[0]; if (!f) return;
+      try {
+        const j = JSON.parse(await f.text());
+        h.reset({ design: migrateDesign(j.design), art: j.art ?? null });
+        if (j.name) setName(j.name);
+        setToast("Project opened");
+      } catch { setToast("That file isn't a Maker Lab project"); }
+    };
+    i.click();
+  };
+
+  const props = { d: design, set: setDesign, model, art };
+  const panel = (() => {
+    switch (tab) {
+      case "shape": return <SilhouettePanel {...props} />;
+      case "text": return <LetteringPanel {...props} selected={selected} onSelect={setSelected} />;
+      case "shell": return <ShellPanel {...props} />;
+      case "palette": return <PalettePanel {...props} />;
+      case "depth": return <DepthPanel {...props} />;
+      case "switch": return <SwitchPanel {...props} showSwitch={showSwitch} setShowSwitch={setShowSwitch} />;
+      case "charm": return <CharmPanel {...props} />;
+      case "under": return <UndersidePanel {...props} />;
+      case "fit": return <TolerancePanel {...props} />;
+      case "project": return <ProjectPanel {...props} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts), `${name}-stl.zip`)} />;
+      default: return null;
+    }
+  })();
+  const cur = TABS.find((t) => t.id === tab);
+  const num = tab ? String(TABS.findIndex((t) => t.id === tab) + 1).padStart(2, "0") : "";
+  const toggleTab = (t: Tab) => setTab((c) => (c === t ? null : t));
+
+  const seg = (on: boolean) => cx("flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition", on ? "bg-sunk text-ink ring-1 ring-line-2" : "text-ink-2 hover:bg-sunk hover:text-ink");
+  const iconBtn = (on: boolean) => cx("grid size-8 place-items-center rounded-[10px] transition", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink");
+  const card = "rounded-2xl border border-line bg-panel/95 shadow-soft backdrop-blur";
+  const plate = design.colors.plate === "auto" ? (dark ? "#1b1b1f" : "#e6e6e3") : design.colors.plate;
+  const addText = () => { const t = newText(design, design.texts.length); setDesign((d) => ({ ...d, texts: [...d.texts, t] })); setSelected(t.id); setTab("text"); };
+  const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
+  const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
+
+  return (
+    <div className="flex h-full flex-col bg-bg text-ink">
+      {/* top bar */}
+      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-panel px-4">
+        <div className="flex items-center gap-2.5">
+          <div className="grid size-8 place-items-center rounded-[10px] bg-accent text-white shadow-[0_6px_14px_-6px_rgb(255_90_46/0.9)]">
+            <MousePointerClick className="size-[18px]" />
+          </div>
+          <div className="leading-tight">
+            <div className="text-[14px] font-bold tracking-tight">Maker Lab</div>
+            <div className="text-[11px] text-muted">Clickermaker</div>
+          </div>
+        </div>
+        <div className="ml-6 hidden items-center gap-0.5 md:flex">
+          <Btn variant="ghost" className="!px-2" onClick={h.undo} disabled={!h.canUndo} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></Btn>
+          <Btn variant="ghost" className="!px-2" onClick={h.redo} disabled={!h.canRedo} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></Btn>
+          <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ design: DEFAULT_DESIGN, art: null }); setSelected(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
+        </div>
+        <div className="flex-1" />
+        <div className="flex rounded-full border border-line bg-sunk p-0.5">
+          <button type="button" title="Light" onClick={() => setDark(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-accent shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
+          <button type="button" title="Dark" onClick={() => setDark(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-accent shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
+        </div>
+        <Btn variant="outline" onClick={save}>Save</Btn>
+        <Btn variant="outline" onClick={load}>Open</Btn>
+        <Btn variant="primary" onClick={doExport} disabled={!model || exporting}><Download className="size-4" />{exporting ? "Packing…" : "Export 3MF"}</Btn>
+      </header>
+
+      {/* everything floats over the viewport */}
+      <main className="relative min-h-0 flex-1 overflow-hidden bg-viewport">
+        <div className={cx("view-wrap absolute inset-0", building && model && "is-building")}>
+        {view === "3d" ? (
+          <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
+            onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
+            opts={{ exploded, showSwitch, slice, bed, plate, dark }} />
+        ) : (
+          <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}
+            onSelect={pickText}
+            onMoveText={moveText}
+            onMoveArt={(x, y) => setDesign((d) => ({ ...d, shape: { ...d.shape, artX: x, artY: y } }))}
+            onMoveSwitch={(x, y) => setDesign((d) => ({ ...d, mech: { ...d.mech, auto: false, x, y } }))} />
+        )}
+        </div>
+        {building && <ClickerLoader first={!model} />}
+
+        {/* icon rail */}
+        <nav className="absolute left-3 top-3 z-30 flex w-[52px] flex-col items-center gap-1 rounded-2xl border border-line bg-panel py-2 shadow-soft">
+          {GROUPS.map((g, gi) => (
+            <div key={gi} className="flex flex-col items-center gap-1">
+              {gi > 0 && <span className="my-1 h-px w-6 bg-line" />}
+              {g.map((t) => (
+                <button key={t.id} type="button" onClick={() => toggleTab(t.id)} aria-label={t.label}
+                  className={cx("group relative grid size-10 place-items-center rounded-xl transition",
+                    tab === t.id ? "bg-accent text-white shadow-[0_6px_14px_-6px_rgb(255_90_46/0.9)]" : "text-ink-2 hover:bg-sunk hover:text-ink")}>
+                  {t.icon}
+                  {t.id === "art" && art && tab !== "art" && <span className="absolute right-1 top-1 size-2 rounded-full bg-accent ring-2 ring-panel" />}
+                  {t.id === "text" && design.texts.length > 0 && <span className="absolute -right-0.5 -top-0.5 grid h-4 min-w-4 place-items-center rounded-full bg-ink px-1 text-[9px] font-bold text-panel">{design.texts.length}</span>}
+                  {tab !== t.id && (
+                    <span className="pointer-events-none invisible absolute left-[calc(100%+14px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-left opacity-0 shadow-soft transition group-hover:visible group-hover:opacity-100">
+                      <span className="block text-[12px] font-semibold text-panel">{t.label}</span>
+                      <span className="block text-[10.5px] text-panel/60">{t.hint}</span>
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+
+        {/* floating panel */}
+        {cur && (
+          <section key={tab} className={cx(card, "pop-in absolute left-[72px] top-3 z-20 flex max-h-[calc(100%-24px)] w-[340px] flex-col overflow-hidden !bg-panel")}>
+            <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3">
+              <span className="text-[11px] font-bold tabular-nums text-muted">{num}</span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] font-bold leading-tight">{cur.label}</div>
+                <div className="truncate text-[11px] text-muted">{cur.hint}</div>
+              </div>
+              <button type="button" onClick={() => setTab(null)} title="Close" className="grid size-7 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>
+            </header>
+            <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{panel}</div>
+          </section>
+        )}
+        {/* the picture panel stays mounted so a trace keeps running when it is closed */}
+        <section className={cx(card, "absolute left-[72px] top-3 z-20 flex max-h-[calc(100%-24px)] w-[340px] flex-col overflow-hidden !bg-panel", tab !== "art" && "hidden")}>
+          <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3">
+            <span className="text-[11px] font-bold tabular-nums text-muted">01</span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[14px] font-bold leading-tight">Picture</div>
+              <div className="truncate text-[11px] text-muted">Upload or make the artwork</div>
+            </div>
+            <button type="button" onClick={() => setTab(null)} title="Close" className="grid size-7 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>
+          </header>
+          <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+            <ArtworkPanel art={art} setArt={setArt} onNewArt={onNewArt} />
+          </div>
+        </section>
+
+        {/* view controls */}
+        <div className={cx(card, "absolute right-3 top-3 z-10 flex items-center gap-0.5 p-1")}>
+          <button type="button" className={seg(view === "2d")} onClick={() => setView("2d")}><Square className="size-3.5" />Flat</button>
+          <button type="button" className={seg(view === "3d")} onClick={() => setView("3d")}><Box className="size-3.5" />3D</button>
+          {view === "3d" && (
+            <>
+              <span className="mx-1 h-5 w-px bg-line" />
+              <button type="button" title={exploded ? "Show stacked" : "Pull the parts apart"} className={iconBtn(exploded)} onClick={() => setExploded(!exploded)}>{exploded ? <Expand className="size-4" /> : <Minimize2 className="size-4" />}</button>
+              <button type="button" title="Show the switch" className={iconBtn(showSwitch)} onClick={() => setShowSwitch(!showSwitch)}><Cpu className="size-4" /></button>
+              <button type="button" title="Slice in half" className={iconBtn(slice)} onClick={() => setSlice(!slice)}><Scissors className="size-4" /></button>
+            </>
+          )}
+          <span className="mx-1 h-5 w-px bg-line" />
+          <button type="button" title="Add text" className={iconBtn(false)} onClick={addText}><Type className="size-4" /></button>
+          <span className="mx-1 h-5 w-px bg-line" />
+          <div className="relative">
+            <button type="button" onClick={() => setBedOpen(!bedOpen)} className={seg(bedOpen)} title="Printer bed">
+              {bed.label.split(" ")[0]} <ChevronDown className="size-3.5" />
+            </button>
+            {bedOpen && (
+              <div className="pop-in absolute right-0 z-30 mt-2 w-60 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+                {BEDS.map((b) => (
+                  <button key={b.id} type="button" onClick={() => { setDesign((d) => ({ ...d, bed: b.id })); setBedOpen(false); }}
+                    className={cx("flex w-full justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-sunk", b.id === bed.id && "bg-accent-soft font-semibold")}>
+                    {b.label}<span className="text-muted">{b.w}×{b.d}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* status */}
+        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2">
+          {model && (
+            <div className={cx(card, "flex items-center gap-3 px-3.5 py-2 text-xs font-semibold text-ink-2")}>
+              <span className="tabular-nums">{model.dims.w.toFixed(1)} × {model.dims.d.toFixed(1)} × {model.dims.top.toFixed(1)} mm</span>
+              <span className="h-3 w-px bg-line" />
+              <span>{new Set(model.parts.filter((p) => p.print).map((p) => p.color)).size} colours</span>
+            </div>
+          )}
+        </div>
+        {art && pick !== null && (
+          <div className="absolute right-3 top-[60px] z-30">
+            <ColourPop art={art} idx={pick.idx} piece={pick.piece} setArt={setArt} onClose={() => setPicked(null)} />
+          </div>
+        )}
+        {model && (model.warnings.length > 0 || model.notes.length > 0) && (
+          <div className="pop-in absolute bottom-3 right-3 z-10 max-w-xs space-y-2">
+            {model.notes.map((w) => (
+              <div key={w} className="flex gap-2 rounded-xl border border-mint/25 bg-panel px-3 py-2.5 text-xs font-medium text-ink-2 shadow-soft">
+                <Sparkles className="size-4 shrink-0 text-mint" />{w}
+              </div>
+            ))}
+            {model.warnings.map((w) => (
+              <div key={w} className="rounded-xl border border-amber-300/60 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900 shadow-soft dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-100">
+                <div className="flex gap-2"><AlertTriangle className="size-4 shrink-0" />{w}</div>
+                {!design.fit.autoGrow && <button type="button" onClick={() => setDesign((d) => ({ ...d, fit: { ...d.fit, autoGrow: true } }))} className="ml-6 mt-1.5 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white">Fix it for me</button>}
+              </div>
+            ))}
+          </div>
+        )}
+        {toast && <div className="pop-in absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-semibold text-panel shadow-soft">{toast}</div>}
+      </main>
+
+    </div>
+  );
+}

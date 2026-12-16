@@ -1,0 +1,250 @@
+"use client";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, ChevronDown, Pipette, RotateCcw } from "lucide-react";
+import { SWATCHES } from "@/lib/types";
+
+export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+export function Section({ title, hint, children, action }: { title: string; hint?: ReactNode; children: ReactNode; action?: ReactNode }) {
+  return (
+    <section className="border-b border-line px-4 py-4 last:border-b-0">
+      <div className="mb-3.5 flex items-start justify-between gap-2">
+        <div>
+          <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{title}</h3>
+          {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
+        </div>
+        {action}
+      </div>
+      <div className="space-y-3">{children}</div>
+    </section>
+  );
+}
+
+/** Click-to-open help bubble (rendered in a portal so panels never clip it). */
+export function Tip({ children, title }: { children: ReactNode; title?: string }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!at) return;
+    const h = (e: PointerEvent) => { if (!pop.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setAt(null); };
+    window.addEventListener("pointerdown", h); window.addEventListener("keydown", k);
+    return () => { window.removeEventListener("pointerdown", h); window.removeEventListener("keydown", k); };
+  }, [at]);
+  return (
+    <>
+      <button ref={btn} type="button" aria-label="What is this?"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation(); e.preventDefault();
+          if (at) return setAt(null);
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({ x: Math.min(window.innerWidth - 276, Math.max(8, r.left - 12)), y: r.bottom + 8 });
+        }}
+        className={cx("relative z-10 grid size-[17px] shrink-0 place-items-center rounded-full border text-[10px] font-bold transition",
+          at ? "border-accent bg-accent text-white" : "border-line-2 bg-panel text-muted hover:border-accent hover:text-accent")}>?</button>
+      {at && typeof document !== "undefined" && createPortal(
+        <div ref={pop} className="pop-in fixed z-[100] w-[264px] rounded-2xl border border-line bg-panel p-3.5 text-[12px] leading-relaxed text-ink-2 shadow-soft" style={{ left: at.x, top: Math.min(at.y, window.innerHeight - 200) }}>
+          {title && <div className="mb-1 text-[13px] font-bold text-ink">{title}</div>}
+          {children}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+export function Label({ children, tip }: { children: ReactNode; tip?: ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-ink-2">
+      {children}
+      {tip && <Tip title={typeof children === "string" ? children : undefined}>{tip}</Tip>}
+    </span>
+  );
+}
+
+/** The house slider: a pill with the label inside, tick marks, a bar thumb, the value on the right and a reset button. */
+export function Slider({ label, value, min, max, step = 1, unit = "", tip, onChange, format, def }: {
+  label: string; value: number; min: number; max: number; step?: number; unit?: string; tip?: ReactNode;
+  onChange: (v: number) => void; format?: (v: number) => string; def?: number;
+}) {
+  const [first] = useState(value);
+  const base = def ?? first;
+  const t = Math.max(0, Math.min(1, (value - min) / (max - min || 1)));
+  const dec = step < 1 ? (step < 0.1 ? 2 : 1) : 0;
+  const [draft, setDraft] = useState<string | null>(null);
+  const lab = useRef<HTMLSpanElement>(null), val = useRef<HTMLSpanElement>(null);
+  const [edge, setEdge] = useState<[number, number]>([64, 56]);
+  useLayoutEffect(() => {
+    const l = (lab.current?.offsetWidth ?? 50) + 26, r = (val.current?.offsetWidth ?? 40) + 24;
+    if (Math.abs(l - edge[0]) > 0.5 || Math.abs(r - edge[1]) > 0.5) setEdge([l, r]);
+  }, [edge, label, tip, draft, format, value, unit]);
+  const [L, R] = edge;
+  const pos = `calc(${L}px + (100% - ${L + R}px) * ${t})`;
+  const shown = format ? format(value) : `${value.toFixed(dec)}`;
+  const commit = () => { const n = parseFloat(draft ?? ""); if (!isNaN(n)) onChange(Math.min(max, Math.max(min, n))); setDraft(null); };
+  const dirty = Math.abs(value - base) > step / 2;
+  return (
+    <div className="flex items-center gap-1.5">
+      <div className="pill-slider relative h-11 min-w-0 flex-1 rounded-xl bg-[var(--sl-bg)]"
+        onDoubleClick={() => !format && setDraft(value.toFixed(dec))}>
+        <div className="pointer-events-none absolute inset-y-0 left-0 rounded-l-xl bg-[var(--sl-fill)]" style={{ width: pos }} />
+        <div className="pointer-events-none absolute top-1/2 flex -translate-y-1/2 justify-between" style={{ left: L, right: R }}>
+          {Array.from({ length: 9 }, (_, i) => <span key={i} className="h-2 w-px rounded-full bg-[var(--sl-tick)]" />)}
+        </div>
+        <div className="thumb pointer-events-none absolute top-1/2 h-6 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[var(--sl-thumb)]" style={{ left: pos }} />
+        <span ref={lab} className="pointer-events-none absolute inset-y-0 left-3.5 z-[1] flex items-center gap-1.5 whitespace-nowrap text-[13px] font-medium text-ink-2">
+          {label}
+          {tip && <span className="pointer-events-auto"><Tip title={label}>{tip}</Tip></span>}
+        </span>
+        <input type="range" className="pill-range" style={{ left: L - 10, width: `calc(100% - ${L + R - 20}px)` }} min={min} max={max} step={step} value={value} aria-label={label}
+          onChange={(e) => onChange(Number(e.target.value))} />
+        {draft !== null ? (
+          <input autoFocus className="absolute right-2 top-1/2 z-10 w-16 -translate-y-1/2 rounded-md bg-panel px-1.5 py-0.5 text-right font-mono text-[13px] font-bold text-ink outline-none ring-2 ring-accent/50"
+            value={draft} onChange={(e) => setDraft(e.target.value)} onBlur={commit}
+            onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setDraft(null); }} />
+        ) : (
+          <span ref={val} className="absolute inset-y-0 right-3.5 z-[1] flex cursor-text items-center gap-0.5 whitespace-nowrap font-mono text-[13px] font-bold tabular-nums text-ink"
+            onClick={() => !format && setDraft(value.toFixed(dec))} title={format ? undefined : "Click to type a value"}>
+            {shown}{unit && !format && <span className="ml-0.5 font-sans text-[10.5px] font-medium text-muted">{unit}</span>}
+          </span>
+        )}
+      </div>
+      <button type="button" title={`Reset to ${base}`} onClick={() => onChange(base)}
+        className={cx("grid size-7 shrink-0 place-items-center rounded-lg transition", dirty ? "text-muted hover:bg-sunk hover:text-ink" : "pointer-events-none text-line-2")}>
+        <RotateCcw className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+export function Toggle({ label, checked, onChange, tip, icon }: { label: ReactNode; checked: boolean; onChange: (v: boolean) => void; tip?: ReactNode; icon?: ReactNode }) {
+  return (
+    <div className="flex w-full items-center justify-between gap-3">
+      <span className="flex items-center gap-2">{icon}<Label tip={tip}>{label}</Label></span>
+      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+        className={cx("relative h-[22px] w-10 shrink-0 rounded-full transition-colors", checked ? "bg-accent" : "bg-line-2")}>
+        <span className={cx("absolute top-[3px] size-4 rounded-full bg-white shadow transition-all", checked ? "left-[21px]" : "left-[3px]")} />
+      </button>
+    </div>
+  );
+}
+
+export function Segmented<T extends string>({ value, options, onChange, size = "md" }: {
+  value: T; options: { id: T; label: ReactNode; icon?: ReactNode }[]; onChange: (v: T) => void; size?: "sm" | "md";
+}) {
+  return (
+    <div className="flex rounded-xl bg-sunk p-1">
+      {options.map((o) => (
+        <button
+          key={o.id} type="button" onClick={() => onChange(o.id)}
+          className={cx(
+            "flex flex-1 items-center justify-center gap-1.5 rounded-lg font-semibold transition-all",
+            size === "sm" ? "px-2 py-1 text-xs" : "px-3 py-1.5 text-[13px]",
+            value === o.id ? "bg-panel text-ink shadow-soft" : "text-muted hover:text-ink",
+          )}
+        >
+          {o.icon}{o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Tile({ active, onClick, children, label, className }: { active?: boolean; onClick?: () => void; children: ReactNode; label?: ReactNode; className?: string }) {
+  return (
+    <button
+      type="button" onClick={onClick}
+      className={cx(
+        "group flex flex-col items-center gap-1.5 rounded-xl border-[1.5px] p-2 text-[11px] font-semibold transition-all",
+        active ? "border-accent bg-accent-soft text-ink" : "border-line bg-panel text-ink-2 hover:-translate-y-0.5 hover:border-line-2",
+        className,
+      )}
+    >
+      {children}
+      {label && <span className="leading-none">{label}</span>}
+    </button>
+  );
+}
+
+/** Swatches + native picker + hex field. */
+export function ColorPick({ label, value, onChange, swatches = SWATCHES, compact }: { label?: string; value: string; onChange: (v: string) => void; swatches?: string[]; compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    window.addEventListener("pointerdown", h);
+    return () => window.removeEventListener("pointerdown", h);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button type="button" onClick={() => setOpen(!open)} className={cx("flex w-full items-center gap-3 rounded-xl border border-line bg-panel text-left transition hover:border-line-2", compact ? "p-1" : "px-2.5 py-2")}>
+        <span className="size-7 shrink-0 rounded-lg border border-black/10 shadow-inner" style={{ background: value }} />
+        {!compact && (
+          <>
+            <span className="flex-1">
+              {label && <span className="block text-[13px] font-semibold text-ink-2">{label}</span>}
+              <span className="block font-mono text-[11px] uppercase text-muted">{value}</span>
+            </span>
+            <ChevronDown className="size-4 text-muted" />
+          </>
+        )}
+      </button>
+      {open && (
+        <div className="pop-in absolute left-0 right-0 top-full z-40 mt-2 min-w-56 rounded-2xl border border-line bg-panel p-3 shadow-soft">
+          <div className="grid grid-cols-7 gap-1.5">
+            {swatches.map((c) => (
+              <button key={c} type="button" onClick={() => onChange(c)} className="relative aspect-square rounded-lg border border-black/10 transition hover:scale-110" style={{ background: c }}>
+                {c.toLowerCase() === value.toLowerCase() && <Check className="absolute inset-0 m-auto size-3.5 text-white mix-blend-difference" />}
+              </button>
+            ))}
+            <label className="relative grid aspect-square cursor-pointer place-items-center rounded-lg border border-dashed border-line-2 text-muted hover:text-ink" title="Any colour">
+              <Pipette className="size-3.5" />
+              <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 opacity-0" />
+            </label>
+          </div>
+          <input
+            className="mt-3 w-full rounded-lg bg-sunk px-2.5 py-1.5 font-mono text-xs uppercase outline-none focus:ring-2 focus:ring-accent/40"
+            defaultValue={value} key={value}
+            onKeyDown={(e) => { if (e.key === "Enter") { const v = (e.target as HTMLInputElement).value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) onChange(v.startsWith("#") ? v : "#" + v); } }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Btn({ children, onClick, variant = "soft", className, title, disabled }: {
+  children: ReactNode; onClick?: () => void; variant?: "soft" | "primary" | "ghost" | "outline" | "grape"; className?: string; title?: string; disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button" onClick={onClick} title={title} disabled={disabled}
+      className={cx(
+        "inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
+        variant === "primary" && "bg-accent text-white shadow-[0_6px_16px_-8px_rgb(255_90_46/0.9)] hover:brightness-105",
+        variant === "grape" && "bg-grape text-white hover:brightness-110",
+        variant === "soft" && "bg-sunk text-ink hover:bg-line",
+        variant === "ghost" && "text-ink-2 hover:bg-sunk",
+        variant === "outline" && "border border-line bg-panel text-ink hover:border-line-2",
+        className,
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Note({ children, tone = "info" }: { children: ReactNode; tone?: "info" | "warn" | "fun" }) {
+  return (
+    <div className={cx("rounded-xl px-3 py-2.5 text-xs leading-relaxed",
+      tone === "warn" && "bg-amber-100 text-amber-900 dark:bg-amber-500/15 dark:text-amber-200",
+      tone === "info" && "bg-sunk text-ink-2",
+      tone === "fun" && "bg-grape-soft text-ink")}>
+      {children}
+    </div>
+  );
+}

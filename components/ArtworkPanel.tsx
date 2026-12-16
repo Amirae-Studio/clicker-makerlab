@@ -1,0 +1,198 @@
+"use client";
+import { useRef, useState } from "react";
+import { Image as ImageIcon, PenTool, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw } from "lucide-react";
+import { TRACE_PRESETS, type Artwork, type TracePreset } from "@/lib/types";
+import { colorOf, emojiToPng, fileToDataUrl, makeArtwork, retrace, rgbHex, svgToPng, wordToPng } from "@/lib/vectorize";
+import { STICKERS, EMOJIS } from "@/lib/stickers";
+import { loadFont } from "@/lib/fonts";
+import { Btn, ColorPick, Section, Segmented, Slider, Toggle, cx, Note } from "./ui";
+import FontPicker from "./FontPicker";
+
+type Src = "photo" | "vector" | "emoji" | "word" | "sticker";
+const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
+  { id: "photo", label: "Picture", icon: <ImageIcon className="size-5" /> },
+  { id: "vector", label: "Vector", icon: <PenTool className="size-5" /> },
+  { id: "emoji", label: "Emoji", icon: <Smile className="size-5" /> },
+  { id: "word", label: "Word art", icon: <Type className="size-5" /> },
+  { id: "sticker", label: "Starters", icon: <Sticker className="size-5" /> },
+];
+
+interface Props {
+  art: Artwork | null;
+  setArt: (a: Artwork | null) => void;
+  /** a brand-new picture */
+  onNewArt: (a: Artwork) => void;
+}
+
+export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
+  const [src, setSrc] = useState<Src>("photo");
+  const [busy, setBusy] = useState<{ stage: string; pct: number } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [word, setWord] = useState({ text: "Yay!", font: "Lilita One", color: "#ff5a3c", outline: "#ffffff" });
+  const [mergeFrom, setMergeFrom] = useState<number | null>(null);
+  const [nColors, setNColors] = useState<number | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const [drag, setDrag] = useState(false);
+
+  const progress = (stage: string, pct: number) => setBusy({ stage, pct });
+  const run = async (f: () => Promise<Artwork>, fresh = true) => {
+    setErr(null); setBusy({ stage: "Reading picture", pct: 0.01 });
+    try { const a = await f(); if (fresh) onNewArt(a); else setArt(a); } catch (e) { setErr(String((e as Error).message ?? e)); }
+    setBusy(null);
+  };
+  const fromFile = async (f: File) => {
+    if (f.type === "image/svg+xml" || f.name.endsWith(".svg")) {
+      const png = await svgToPng(await f.text());
+      return run(() => makeArtwork(png, f.name, "vector", "logo", 4, progress));
+    }
+    const url = await fileToDataUrl(f);
+    return run(() => makeArtwork(url, f.name, "photo", "cartoon", 4, progress));
+  };
+  const re = (change: Parameters<typeof retrace>[1]) => art && run(() => retrace(art, change, progress), false);
+
+  const kept = art ? art.layers.map((l) => l.idx) : [];
+  const total = art ? art.palette.reduce((s, p) => s + p.count, 0) : 1;
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="px-4 pb-3 pt-3">
+        <div className="grid grid-cols-5 gap-1.5">
+          {SOURCES.map((s) => (
+            <button key={s.id} type="button" onClick={() => setSrc(s.id)}
+              className={cx("flex flex-col items-center gap-1 rounded-xl border py-2 text-[10px] font-semibold transition",
+                src === s.id ? "border-accent bg-accent text-white shadow-[0_6px_14px_-8px_rgb(255_90_46/0.9)]" : "border-line bg-panel text-ink-2 hover:border-line-2")}>
+              {s.icon}{s.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="scroll-thin flex-1 overflow-y-auto">
+        <div className="px-4 pb-4">
+          {(src === "photo" || src === "vector") && (
+            <div
+              onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+              onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) fromFile(f); }}
+              onClick={() => file.current?.click()}
+              className={cx("cursor-pointer rounded-2xl border-[1.5px] border-dashed p-4 text-center transition", drag ? "border-accent bg-accent-soft" : "border-line-2 hover:border-accent hover:bg-accent-soft/50")}
+            >
+              {art ? (
+                <div className="checker mx-auto mb-3 grid h-28 w-full place-items-center overflow-hidden rounded-2xl">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={art.src} alt="" className="max-h-28 object-contain" />
+                </div>
+              ) : <UploadCloud className="mx-auto mb-2 size-9 text-accent" />}
+              <div className="text-[14px] font-bold">{art ? "Swap picture" : src === "vector" ? "Drop an SVG" : "Drop a picture"}</div>
+              <div className="text-xs text-muted">or click · PNG, JPG, WebP, SVG · paste works too</div>
+              <input ref={file} type="file" accept={src === "vector" ? ".svg,image/svg+xml" : "image/*,.svg"} hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) fromFile(f); e.target.value = ""; }} />
+            </div>
+          )}
+          {src === "emoji" && (
+            <div className="grid grid-cols-6 gap-1.5">
+              {EMOJIS.map((em) => (
+                <button key={em} type="button" onClick={() => run(async () => makeArtwork(await emojiToPng(em), `emoji ${em}`, "emoji", "cartoon", 4, progress))}
+                  className="aspect-square rounded-xl bg-sunk text-2xl transition hover:scale-110 hover:bg-line">{em}</button>
+              ))}
+            </div>
+          )}
+          {src === "word" && (
+            <div className="space-y-3">
+              <textarea value={word.text} onChange={(e) => setWord({ ...word, text: e.target.value })} rows={2}
+                className="w-full resize-none rounded-xl border border-line bg-panel px-3 py-2 text-lg outline-none focus:ring-2 focus:ring-accent/40" style={{ fontFamily: `"${word.font}"` }} />
+              <FontPicker value={word.font} onChange={(f) => setWord({ ...word, font: f })} />
+              <div className="grid grid-cols-2 gap-2">
+                <ColorPick label="Fill" value={word.color} onChange={(c) => setWord({ ...word, color: c })} />
+                <ColorPick label="Outline" value={word.outline} onChange={(c) => setWord({ ...word, outline: c })} />
+              </div>
+              <Btn variant="primary" className="w-full" onClick={() => run(async () => {
+                await loadFont(word.font); await document.fonts.ready;
+                return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress);
+              }, false)}>Use as artwork</Btn>
+            </div>
+          )}
+          {src === "sticker" && (
+            <div className="grid grid-cols-3 gap-2">
+              {STICKERS.map((s) => (
+                <button key={s.id} type="button" onClick={() => run(async () => makeArtwork(await svgToPng(s.svg), s.label, "sticker", "logo", 4, progress))}
+                  className="rounded-2xl bg-sunk p-2 text-[11px] font-semibold text-ink-2 transition hover:-translate-y-0.5 hover:bg-line">
+                  <span className="mb-1 block h-14" dangerouslySetInnerHTML={{ __html: s.svg.replace("<svg ", '<svg width="100%" height="100%" ') }} />
+                  {s.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {busy && (
+            <div className="mt-4 rounded-2xl bg-sunk p-3">
+              <div className="mb-2 flex items-center gap-2 text-xs font-semibold"><Loader2 className="size-4 animate-spin text-accent" />{busy.stage}…</div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-line"><div className="h-full rounded-full bg-gradient-to-r from-accent-2 to-accent transition-all" style={{ width: `${Math.max(4, busy.pct * 100)}%` }} /></div>
+            </div>
+          )}
+          {err && <div className="mt-3"><Note tone="warn">{err}</Note></div>}
+        </div>
+
+        {art && (
+          <>
+            <Section title="Colour analysis" hint={`${kept.length} colours found by image-to-svg`}>
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
+                  <button key={p} type="button" onClick={() => re({ preset: p })}
+                    className={cx("rounded-full px-3 py-1 text-xs font-semibold transition", art.preset === p ? "bg-ink text-panel" : "bg-sunk text-ink-2 hover:bg-line")}>
+                    {TRACE_PRESETS[p].label}
+                  </button>
+                ))}
+              </div>
+              <Slider label="Colours" min={2} max={24} def={4} value={nColors ?? art.colors} onChange={setNColors} tip="How many colours to split the picture into. Change it, then press Re-analyse." />
+              {nColors !== null && nColors !== art.colors && (
+                <div className="pop-in flex gap-2">
+                  <Btn variant="primary" className="flex-1 justify-center" onClick={() => { re({ colors: nColors }); setNColors(null); }}>
+                    <RefreshCw className="size-4" />Re-analyse with {nColors} colours
+                  </Btn>
+                  <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
+                </div>
+              )}
+              <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
+              <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })} tip="Drops the colour that fills the picture's border" />
+            </Section>
+            <Section title="Colours" hint="Recolour, hide, merge or raise each colour.">
+              {mergeFrom !== null && <Note tone="fun">Pick the colour to merge <b>{colorOf(art, mergeFrom)}</b> into… <button className="underline" onClick={() => setMergeFrom(null)}>cancel</button></Note>}
+              <div className="space-y-2">
+                {art.palette.map((p, i) => {
+                  const removed = art.mapping[i] === -1, merged = art.mapping[i] !== i && !removed;
+                  if (merged) return null;
+                  const share = (p.count / total) * 100;
+                  return (
+                    <div key={i} className={cx("rounded-2xl border p-2 transition", mergeFrom !== null && mergeFrom !== i && !removed ? "cursor-pointer border-grape bg-grape-soft" : "border-line", removed && "opacity-45")}
+                      onClick={() => { if (mergeFrom !== null && mergeFrom !== i && !removed) { re({ mapping: art.mapping.map((t) => (t === mergeFrom ? i : t)) }); setMergeFrom(null); } }}>
+                      <div className="flex items-center gap-2">
+                        <div className="w-10"><ColorPick compact value={colorOf(art, i)} onChange={(c) => setArt({ ...art, recolor: { ...art.recolor, [i]: c } })} /></div>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono text-[11px] uppercase">{colorOf(art, i)}{art.recolor[i] && <span className="ml-1 text-muted line-through">{rgbHex(p)}</span>}</div>
+                          <div className="mt-1 h-1 overflow-hidden rounded-full bg-sunk"><div className="h-full rounded-full" style={{ width: `${Math.max(2, share)}%`, background: colorOf(art, i) }} /></div>
+                        </div>
+                        <button type="button" title="Merge into another colour" onClick={(e) => { e.stopPropagation(); setMergeFrom(i); }} className="rounded-lg p-1.5 text-muted hover:bg-sunk hover:text-ink"><Merge className="size-4" /></button>
+                        <button type="button" title={removed ? "Bring back" : "Remove this colour"} onClick={(e) => { e.stopPropagation(); re({ mapping: art.mapping.map((t, j) => (j === i ? (removed ? i : -1) : t)) }); }} className="rounded-lg p-1.5 text-muted hover:bg-sunk hover:text-ink">
+                          {removed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                        </button>
+                      </div>
+                      {!removed && kept.includes(i) && (
+                        <div className="mt-2 flex items-center gap-2 pl-1">
+                          <span className="w-14 text-[10px] font-semibold text-muted">Extra lift</span>
+                          <input type="range" className="range" min={0} max={3} step={0.1} value={art.lift[i] ?? 0} style={{ ["--pct" as string]: `${((art.lift[i] ?? 0) / 3) * 100}%` }}
+                            onChange={(e) => setArt({ ...art, lift: { ...art.lift, [i]: +e.target.value } })} onClick={(e) => e.stopPropagation()} />
+                          <span className="w-10 text-right font-mono text-[10px]">{(art.lift[i] ?? 0).toFixed(1)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <Btn variant="ghost" className="w-full text-red-500" onClick={() => setArt(null)}><Trash2 className="size-4" />Remove artwork</Btn>
+            </Section>
+          </>
+        )}
+        {!art && !busy && <div className="px-5 pb-6"><Segmented size="sm" value="x" onChange={() => {}} options={[{ id: "x", label: "Tip: transparent PNGs trace best" }]} /></div>}
+      </div>
+    </div>
+  );
+}
