@@ -76,7 +76,7 @@ export interface Design {
   mech: { kind: Mechanism; auto: boolean; x: number; y: number };
   charm: { on: boolean; angle: number; ring: number; hole: number; thick: number; lift: number };
   under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
-  fit: { travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
+  fit: { travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
   bed: string;
 }
 
@@ -94,7 +94,7 @@ export const DEFAULT_DESIGN: Design = {
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
   under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2 },
-  fit: { travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: false, autoGrow: true, preset: "standard" },
+  fit: { travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: true, guide: true, guideWall: 1.6, guideDepth: 3, autoGrow: true, preset: "standard" },
   bed: "a1",
 };
 

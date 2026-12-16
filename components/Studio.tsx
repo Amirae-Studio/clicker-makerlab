@@ -3,7 +3,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import {
   Shapes, Type, Layers, Palette, Mountain, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
-  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, Cpu, ChevronDown, AlertTriangle, Sparkles, MousePointerClick, Expand, Minimize2,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, MousePointerClick, Expand, Minimize2,
 } from "lucide-react";
 import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit } from "@/lib/types";
 import { fileToDataUrl, makeArtwork } from "@/lib/vectorize";
@@ -16,7 +16,6 @@ import { useModel } from "./useModel";
 import { Btn, cx } from "./ui";
 import ArtworkPanel from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
-import ClickerLoader from "./ClickerLoader";
 import Canvas2D from "./Canvas2D";
 import {
   SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, DepthPanel, SwitchPanel, CharmPanel,
@@ -55,7 +54,6 @@ export default function Studio() {
   const [tab, setTab] = useState<Tab | null>("art");
   const [view, setView] = useState<"3d" | "2d">("3d");
   const [exploded, setExploded] = useState(true);
-  const [showSwitch, setShowSwitch] = useState(true);
   const [slice, setSlice] = useState(false);
   const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -64,7 +62,8 @@ export default function Studio() {
   const [bedOpen, setBedOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const [picked, setPicked] = useState<Picked>(null);
+  const [picked, setPicked] = useState<Picked>([]);
+  const [multi, setMulti] = useState(false);
 
   useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
@@ -79,22 +78,28 @@ export default function Studio() {
   }, [design.shape.lock, locked, model]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  // the picked piece must still exist in the picture
-  const pick = art && picked && art.pieces?.[picked.piece]?.idx === picked.idx ? picked : null;
-  /** a click on the picture: open the card for exactly that piece */
+  // picked pieces must still exist in the picture
+  const pick = art ? picked.filter((q) => art.pieces?.[q.piece]?.idx === q.idx) : [];
+  const closePick = () => { setPicked([]); setMulti(false); };
+  /** a click on the picture: pick that piece (Shift/Ctrl-click or "Select more" adds to the selection) */
   const onPick = (hit: PickHit | null) => {
-    if (!hit || !art || !model?.artMap) { setPicked(null); return; }
-    // drop edits that never changed anything (keeps the list short)
+    if (!hit || !art || !model?.artMap) { if (!multi) closePick(); return; }
+    const add = multi || !!hit.add;
+    const keep = add ? pick : [];
+    // drop edits that never changed anything (keeps the list short), but keep what stays selected
     const list = art.pieces ?? [], kept: PieceEdit[] = [], moved = new Map<number, number>();
-    list.forEach((e, i) => { if (e.color || e.lift || e.hide) { moved.set(i, kept.length); kept.push(e); } });
-    if (hit.piece !== undefined && moved.has(hit.piece)) {
-      if (kept.length !== list.length) setArt({ ...art, pieces: kept });
-      setPicked({ idx: hit.idx, piece: moved.get(hit.piece)! });
-      return;
+    list.forEach((e, i) => { if (e.color || e.lift || e.hide || keep.some((q) => q.piece === i)) { moved.set(i, kept.length); kept.push(e); } });
+    const sel = keep.map((q) => ({ idx: q.idx, piece: moved.get(q.piece)! }));
+    let at: number;
+    if (hit.piece !== undefined && moved.has(hit.piece)) at = moved.get(hit.piece)!;
+    else {
+      const [x, y] = mmToArt(model.artMap, hit.x, hit.y);
+      kept.push({ idx: hit.idx, x, y });
+      at = kept.length - 1;
     }
-    const [x, y] = mmToArt(model.artMap, hit.x, hit.y);
-    setArt({ ...art, pieces: [...kept, { idx: hit.idx, x, y }] });
-    setPicked({ idx: hit.idx, piece: kept.length });
+    if (kept.length !== list.length || kept.some((e, i) => e !== list[i])) setArt({ ...art, pieces: kept });
+    const has = sel.some((q) => q.piece === at);
+    setPicked(add ? (has ? sel.filter((q) => q.piece !== at) : [...sel, { idx: hit.idx, piece: at }]) : [{ idx: hit.idx, piece: at }]);
   };
   const animKey = `${art?.src.length ?? 0}:${art?.colors ?? 0}:${art?.preset ?? ""}`;
 
@@ -122,7 +127,7 @@ export default function Studio() {
   const doExport = async () => {
     if (!model) return;
     setExporting(true);
-    try { download(await export3mf(model.parts, bed.w, bed.d, name), `${name || "clicker"}.3mf`); setToast("3MF ready — open it in Bambu Studio / Orca"); }
+    try { download(await export3mf(model.parts, bed.w, bed.d, name), `${name || "clicker"}.3mf`); setToast("3MF ready. In Bambu Studio use File → Open Project (not Import), so the colours come with it."); }
     finally { setExporting(false); }
   };
   const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
@@ -149,7 +154,7 @@ export default function Studio() {
       case "shell": return <ShellPanel {...props} />;
       case "palette": return <PalettePanel {...props} />;
       case "depth": return <DepthPanel {...props} />;
-      case "switch": return <SwitchPanel {...props} showSwitch={showSwitch} setShowSwitch={setShowSwitch} />;
+      case "switch": return <SwitchPanel {...props} />;
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
@@ -199,11 +204,11 @@ export default function Studio() {
 
       {/* everything floats over the viewport */}
       <main className="relative min-h-0 flex-1 overflow-hidden bg-viewport">
-        <div className={cx("view-wrap absolute inset-0", building && model && "is-building")}>
+        <div className="absolute inset-0">
         {view === "3d" ? (
           <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
-            opts={{ exploded, showSwitch, slice, bed, plate, dark }} />
+            opts={{ exploded, slice, bed, plate, dark }} />
         ) : (
           <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}
             onSelect={pickText}
@@ -212,7 +217,13 @@ export default function Studio() {
             onMoveSwitch={(x, y) => setDesign((d) => ({ ...d, mech: { ...d.mech, auto: false, x, y } }))} />
         )}
         </div>
-        {building && <ClickerLoader first={!model} />}
+        {building && (
+          <div className={cx("build-chip pointer-events-none absolute left-1/2 top-3 z-20 -translate-x-1/2", !model && "now")} role="status">
+            <div className="flex items-center gap-2 rounded-full border border-line bg-panel px-3.5 py-2 text-xs font-semibold text-ink-2 shadow-soft">
+              <Loader2 className="size-3.5 animate-spin text-accent" />{model ? "Updating…" : "Building your clicker…"}
+            </div>
+          </div>
+        )}
 
         {/* icon rail */}
         <nav className="absolute left-3 top-3 z-30 flex w-[52px] flex-col items-center gap-1 rounded-2xl border border-line bg-panel py-2 shadow-soft">
@@ -275,7 +286,6 @@ export default function Studio() {
             <>
               <span className="mx-1 h-5 w-px bg-line" />
               <button type="button" title={exploded ? "Show stacked" : "Pull the parts apart"} className={iconBtn(exploded)} onClick={() => setExploded(!exploded)}>{exploded ? <Expand className="size-4" /> : <Minimize2 className="size-4" />}</button>
-              <button type="button" title="Show the switch" className={iconBtn(showSwitch)} onClick={() => setShowSwitch(!showSwitch)}><Cpu className="size-4" /></button>
               <button type="button" title="Slice in half" className={iconBtn(slice)} onClick={() => setSlice(!slice)}><Scissors className="size-4" /></button>
             </>
           )}
@@ -309,9 +319,9 @@ export default function Studio() {
             </div>
           )}
         </div>
-        {art && pick !== null && (
+        {art && (pick.length > 0 || multi) && (
           <div className="absolute right-3 top-[60px] z-30">
-            <ColourPop art={art} idx={pick.idx} piece={pick.piece} setArt={setArt} onClose={() => setPicked(null)} />
+            <ColourPop art={art} picked={pick} setArt={setArt} multi={multi} setMulti={setMulti} onClose={closePick} />
           </div>
         )}
         {model && (model.warnings.length > 0 || model.notes.length > 0) && (

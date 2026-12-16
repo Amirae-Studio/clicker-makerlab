@@ -3,13 +3,13 @@ import type { Font } from "opentype.js";
 import {
   type Paths, area, bar, bounds, circle, connect, deepestPoint, extrude, fromSvgPath, inside, intersect,
   mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
-  translate, union, toPts, islands,
+  translate, union, toPts, islands, sliceMesh,
 } from "./geom";
 import { buildShell, type TileSampler } from "./shell";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
 import { colorOf } from "./colors";
-import { heightOf, type MechModels } from "./models";
+import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
 export type Stage = "shell" | "lid" | "cap" | "switch";
@@ -37,9 +37,15 @@ export interface Model {
 }
 
 // Mechanism heights (mm, from the supplied models and an MX-style switch)
-const SWITCH_SEAT = 12;   // top of the 14 mm switch hole inside the socket
-const HOUSING_TOP = 18.6; // top of the switch housing
-const STEM_TOP = 22.2;
+// Two sets from the supplied files:
+//  · dome: clicker-base socket (24 mm, plate top at 12 mm) + clicker-top dome cap
+//  · stem: clicker-base2 slim socket (15.7 mm box, kept at its own file height) + clicker-top2 plug
+// clicker-base2 is the switch-shaped hole itself (centre post, body, clip notches, flange), at its own file height.
+const BASE2_Z = 0.81;      // its lowest point in the file: the bottom of the centre-post hole
+const BASE2_PLATE = 8.6;   // where it widens to 15.7 mm: the switch's plate line
+const BASE2_WALL = 2.2;    // socket wall around the hole
+const HOUSING_TOP = 18.6;  // switch housing top in the clicker-base socket
+const HOUSING_TOP_B2 = BASE2_PLATE + 6.6; // MX housing stands 6.6 mm above its plate line
 
 /* ------------------------------------------------------------------ */
 /* Artwork -> millimetre polygons                                      */
@@ -101,6 +107,20 @@ export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
+/** The stem plug (clicker-top2) turned upside down, lowest point back at z = 0. */
+const flipped = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function stemUp(g: THREE.BufferGeometry) {
+  let f = flipped.get(g);
+  if (!f) {
+    f = g.clone().rotateX(Math.PI);
+    f.computeBoundingBox();
+    f.translate(0, 0, -f.boundingBox!.min.z);
+    f.computeVertexNormals();
+    flipped.set(g, f);
+  }
+  return f;
+}
+
 function place(g: THREE.BufferGeometry, x: number, y: number, z: number, sxy = 1) {
   const c = g.clone();
   if (sxy !== 1) c.scale(sxy, sxy, 1);
@@ -118,33 +138,6 @@ function edgeAlong(a: Paths, cx: number, cy: number, ang: number): [number, numb
     else if (t > 2 && !inside(a, x + dx, y + dy) && !inside(a, x + dx * 4, y + dy * 4)) break;
   }
   return last;
-}
-
-/** Visual-only switch (not exported). The lower body is the supplied clicker-base2 model. */
-function switchParts(x: number, y: number, stem: string, models: MechModels | null): Part[] {
-  const B2_FLANGE = 7.79; // height of base2's top flange underside above its bottom
-  const lowerTop = models ? SWITCH_SEAT + (heightOf(models.slimSocket) - B2_FLANGE) : SWITCH_SEAT + 1;
-  const lower = models
-    ? models.slimSocket.clone().translate(0, 0, SWITCH_SEAT - B2_FLANGE)
-    : mergeSimple([new THREE.BoxGeometry(13.9, 13.9, 5).translate(0, 0, SWITCH_SEAT - 2.5), new THREE.BoxGeometry(15.6, 15.6, 1).translate(0, 0, SWITCH_SEAT + 0.5)]);
-  const th = Math.max(0.5, HOUSING_TOP - lowerTop);
-  const top = new THREE.CylinderGeometry(11.6 / Math.SQRT2, 15.4 / Math.SQRT2, th, 4, 1).rotateY(Math.PI / 4).rotateX(Math.PI / 2)
-    .translate(0, 0, lowerTop + th / 2);
-  const pins = mergeSimple([
-    new THREE.CylinderGeometry(0.6, 0.6, 3.3, 8).rotateX(Math.PI / 2).translate(-3.8, 2.5, SWITCH_SEAT - 6.6),
-    new THREE.CylinderGeometry(0.6, 0.6, 3.3, 8).rotateX(Math.PI / 2).translate(2.5, 5, SWITCH_SEAT - 6.6)]);
-  const cross = mergeSimple([
-    new THREE.BoxGeometry(4.1, 1.3, STEM_TOP - HOUSING_TOP).translate(0, 0, (STEM_TOP + HOUSING_TOP) / 2),
-    new THREE.BoxGeometry(1.2, 4.1, STEM_TOP - HOUSING_TOP).translate(0, 0, (STEM_TOP + HOUSING_TOP) / 2),
-    new THREE.BoxGeometry(7, 5.4, 0.6).translate(0, 0, HOUSING_TOP + 0.3),
-  ]);
-  const toNI = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
-  const body = mergeSimple([toNI(lower), toNI(top)]).translate(x, y, 0);
-  return [
-    { key: "sw-body", name: "Switch", geo: body, color: "#1d1d22", stage: "switch", print: false },
-    { key: "sw-pins", name: "Switch pins", geo: pins.translate(x, y, 0), color: "#c9a24a", stage: "switch", print: false },
-    { key: "sw-stem", name: "Switch stem", geo: cross.translate(x, y, 0), color: stem, stage: "switch", print: false },
-  ];
 }
 
 /* ------------------------------------------------------------------ */
@@ -169,6 +162,23 @@ export function buildModel(inp: BuildInput): Model {
   const notes: string[] = [];
   const parts: Part[] = [];
 
+  /* ---------- removed pieces take their area out of the clicker's shape too ---------- */
+  if (artGeo && art?.pieces?.some((e) => e.hide)) {
+    let gone: Paths = [];
+    for (const e of art.pieces.filter((x) => x.hide)) {
+      const r = artGeo.regions.find((x) => x.idx === e.idx);
+      if (!r) continue;
+      const [mx, my] = artToMm(artGeo.map, e.x, e.y);
+      const isl = islands(r.paths).find((q) => inside(q, mx, my));
+      if (isl) gone = union(gone, isl);
+    }
+    if (gone.length) {
+      const cut = offset(gone, 0.05);
+      const sil = subtract(artGeo.silhouette, cut);
+      if (area(sil) > 1) artGeo = { ...artGeo, silhouette: sil, regions: artGeo.regions.map((r) => ({ ...r, paths: subtract(r.paths, cut) })) };
+    }
+  }
+
   /* ---------- silhouette ---------- */
   let outline: Paths;
   if (d.shape.lock && lockedOutline) outline = lockedOutline;
@@ -191,7 +201,9 @@ export function buildModel(inp: BuildInput): Model {
 
   /* ---------- mechanism placement (auto-grows the shape until the switch fits) ---------- */
   const sock = d.fit.sockScale;
-  const foot = (m: [number, number]) => roundRect(m[0], m[1], 24 * sock, 24 * sock, 2.4);
+  const dome = d.mech.kind === "dome";
+  const sockW = dome ? 24 : 15.7 + 2 * BASE2_WALL;
+  const foot = (m: [number, number]) => roundRect(m[0], m[1], sockW * sock, sockW * sock, dome ? 2.4 : 0.8);
   const fits = (cav: Paths, m: [number, number]) => cav.length > 0 && area(subtract(foot(m), offset(cav, 0.05))) <= 0.4;
   const place0 = (cav: Paths): [number, number] => {
     const c: [number, number] = cav.length ? deepestPoint(cav) : [ob.cx, ob.cy];
@@ -235,9 +247,8 @@ export function buildModel(inp: BuildInput): Model {
   if (!fits(cavity, mech))
     warnings.push("The switch socket doesn't fit inside this shape. Turn on “Auto-grow” in Fit, make it bigger, or use a thinner wall.");
 
-  const dome = d.mech.kind === "dome";
   const capH = dome ? 10 : 4.2;
-  const capZ = HOUSING_TOP + d.fit.seat;
+  const capZ = (dome ? HOUSING_TOP : HOUSING_TOP_B2) + d.fit.seat;
   const riser = d.shell.extra;
   const lidZ = capZ + capH + riser;
   const lidT = d.relief.lid;
@@ -247,6 +258,8 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- lid footprint ---------- */
   let lidOutline = outline;
   if (d.shell.skirt) lidOutline = solid(offset(outline, d.fit.skirtGap + texDepth + 1.6));
+  // with the inner wall, the whole top is exactly the wall's size and sinks into the base: nothing sticks out
+  else if (d.fit.guide) lidOutline = solid(offset(cavity, -d.fit.skirtGap));
 
   /* ---------- text polygons ---------- */
   const textGeo: Model["texts"] = [];
@@ -330,11 +343,52 @@ export function buildModel(inp: BuildInput): Model {
     if (g) parts.push({ key: "riser", name: "Riser", geo: g, color: lidColor, stage: "lid", print: true });
   }
 
-  /* ---------- keycap / stem from the supplied models ---------- */
+  /* ---------- inner wall: hangs under the top and slides down inside the base ---------- */
+  const joinToLid: THREE.BufferGeometry[] = [];
+  if (d.fit.guide) {
+    // starts right at the edge of the button top and follows its shape all the way round
+    const outer = d.shell.skirt ? offset(cavity, -d.fit.skirtGap) : lidOutline;
+    let ring = subtract(outer, offset(outer, -d.fit.guideWall));
+    ring = subtract(ring, offset(foot(mech), 0.8)); // never touches the switch socket
+    const gh = d.fit.travel + d.fit.guideDepth;
+    const g = area(ring) > 1 ? extrude(ring, gh + 0.05, lidZ - gh, 0) : null;
+    if (g) joinToLid.push(g);
+  }
+
+  /* ---------- keycap / stem plug from the supplied models ---------- */
   if (models) {
-    const capGeo = place(dome ? models.dome : models.stem, mech[0], mech[1], capZ, d.fit.capScale);
-    parts.push({ key: "cap", name: dome ? "Dome keycap" : "Stem plug", geo: capGeo, color: d.colors.cap, stage: d.fit.fuse ? "lid" : "cap", print: true });
-    parts.push({ key: "socket", name: "Switch socket", geo: place(models.socket, mech[0], mech[1], 0, sock), color: d.colors.shell, stage: "shell", print: true });
+    if (dome) {
+      const capGeo = place(models.dome, mech[0], mech[1], capZ, d.fit.capScale);
+      if (d.fit.fuse) joinToLid.push(capGeo);
+      else parts.push({ key: "cap", name: "Dome keycap", geo: capGeo, color: d.colors.cap, stage: "cap", print: true });
+    } else {
+      // top2 turned over: the flat end joins the button top, the chamfered end meets the switch stem.
+      // It reaches 0.05 mm into the top so the two print as one solid piece.
+      const plug = place(stemUp(models.stem), mech[0], mech[1], capZ + riser + 0.05, d.fit.capScale);
+      if (riser > 0.2) plug.translate(0, 0, -riser); // the riser block fills the gap above it
+      joinToLid.push(plug);
+    }
+    if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock), color: d.colors.shell, stage: "shell", print: true });
+    else {
+      // socket block with clicker-base2 cut out of it, slab by slab between the file's own heights
+      const hole = place(models.slimSocket, mech[0], mech[1], BASE2_Z, sock);
+      const pos = hole.getAttribute("position");
+      const zs = [...new Set(Array.from({ length: pos.count }, (_, i) => Math.round(pos.getZ(i) * 1000) / 1000))].sort((a, b) => a - b);
+      const block = foot(mech);
+      const slabs: (THREE.BufferGeometry | null)[] = [extrude(block, BASE2_Z, 0, 0)];
+      for (let i = 0; i + 1 < zs.length; i++) {
+        const z0 = zs[i], z1 = zs[i + 1];
+        if (z1 - z0 < 0.01) continue;
+        slabs.push(extrude(subtract(block, sliceMesh(hole, (z0 + z1) / 2)), z1 - z0, z0, 0));
+      }
+      parts.push({ key: "socket", name: "Switch socket (base2)", geo: mergeSimple(slabs.map((g) => (g && g.index ? g.toNonIndexed() : g))), color: d.colors.shell, stage: "shell", print: true });
+    }
+  }
+  if (joinToLid.length) {
+    const lid = parts.find((p) => p.key === "lid");
+    const riserPart = parts.find((p) => p.key === "riser");
+    if (riserPart) { joinToLid.push(riserPart.geo); parts.splice(parts.indexOf(riserPart), 1); }
+    if (lid) lid.geo = mergeSimple([lid.geo.index ? lid.geo.toNonIndexed() : lid.geo, ...joinToLid.map((g) => (g.index ? g.toNonIndexed() : g))]);
   }
   const lidFootCheck = roundRect(mech[0], mech[1], dome ? 18 : 6, dome ? 18 : 6, 2);
   if (area(subtract(lidFootCheck, lidOutline)) > 0.4) warnings.push("The keycap pokes outside the button top — make the shape bigger or move the switch.");
@@ -396,8 +450,6 @@ export function buildModel(inp: BuildInput): Model {
     if (g) parts.push({ key: "charm", name: "Keychain loop", geo: g, color: d.colors.charm, stage: "shell", print: true });
     if (z > 0.5) notes.push("The raised keychain loop needs a little support under it when printing.");
   }
-
-  parts.push(...switchParts(mech[0], mech[1], d.colors.stem, models));
 
   const all = union(outline, union(lidOutline, charm));
   const ab = bounds(all) ?? ob;

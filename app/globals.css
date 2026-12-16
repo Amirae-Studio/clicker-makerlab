@@ -138,40 +138,7 @@ body {
 .pill-slider .thumb { transition: transform 0.12s; }
 .pill-slider:active .thumb { transform: translateY(-50%) scaleY(1.15); }
 
-/* building: a little clicker that keeps pressing, right where the model sits */
-.view-wrap { transition: filter .2s ease, opacity .2s ease; }
-.view-wrap.is-building { filter: blur(3px) saturate(.7); opacity: .55; transition-delay: .35s; }
-.clicker-loader { opacity: 0; animation: cl-in .3s ease .35s forwards; }
-.clicker-loader.now { animation-delay: 0s; }
-@keyframes cl-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
-.cl-card { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 22px 30px 18px; border-radius: 28px;
-  background: color-mix(in oklab, var(--panel) 82%, transparent); border: 1px solid var(--line); box-shadow: 0 24px 60px -24px rgb(0 0 0 / .35); backdrop-filter: blur(10px); }
-.cl-stage { position: relative; width: 132px; height: 104px; }
-.cl-stage > * { position: absolute; left: 50%; }
-.cl-base { bottom: 18px; width: 104px; height: 40px; margin-left: -52px; animation: cl-squish 1.3s cubic-bezier(.4,0,.2,1) infinite; transform-origin: 50% 100%; }
-.cl-base-top, .cl-base-side, .cl-cap-top, .cl-cap-side { position: absolute; left: 0; right: 0; display: block; }
-.cl-base-side { bottom: 0; height: 30px; border-radius: 0 0 16px 16px; background: color-mix(in oklab, var(--ink-2) 22%, #e9e6df); }
-.cl-base-top { top: 0; height: 22px; border-radius: 50%; background: #fdfcf8; box-shadow: inset 0 -3px 0 #0000000f; border: 1px solid #0000000d; }
-.dark .cl-base-top { background: #ecebe6; }
-.cl-stem { bottom: 50px; width: 12px; height: 14px; margin-left: -6px; border-radius: 3px; background: #1d1d22; }
-.cl-stem::after { content: ""; position: absolute; left: 3px; right: 3px; top: -4px; height: 6px; border-radius: 2px; background: var(--accent); }
-.cl-cap { bottom: 58px; width: 88px; height: 30px; margin-left: -44px; animation: cl-press 1.3s cubic-bezier(.4,0,.2,1) infinite; }
-.cl-cap-side { bottom: 0; height: 20px; border-radius: 0 0 14px 14px; background: color-mix(in oklab, var(--accent) 78%, #000); }
-.cl-cap-top { top: 0; height: 20px; border-radius: 50%; background: var(--accent); box-shadow: inset 0 3px 0 #ffffff40; }
-.cl-shadow { bottom: 10px; width: 112px; height: 14px; margin-left: -56px; border-radius: 50%; background: radial-gradient(closest-side, #0000002e, transparent); }
-.cl-ring { bottom: 66px; width: 96px; height: 30px; margin-left: -48px; border-radius: 50%; border: 2px solid var(--accent); opacity: 0; animation: cl-ring 1.3s ease-out infinite; }
-.cl-r2 { animation-delay: .12s; }
-@keyframes cl-press { 0%, 28% { transform: translateY(0); } 42%, 52% { transform: translateY(12px); } 68% { transform: translateY(-3px); } 80%, 100% { transform: translateY(0); } }
-@keyframes cl-squish { 0%, 36% { transform: none; } 44% { transform: scale(1.03, .95); } 56%, 100% { transform: none; } }
-@keyframes cl-ring { 0%, 40% { opacity: 0; transform: translateY(12px) scale(.7); } 46% { opacity: .7; } 85%, 100% { opacity: 0; transform: translateY(12px) scale(1.7); } }
-.cl-label { font-size: 13px; font-weight: 700; color: var(--ink); }
-.cl-dots i { font-style: normal; animation: cl-dot 1.3s infinite; opacity: .2; }
-.cl-dots i:nth-child(2) { animation-delay: .2s; }
-.cl-dots i:nth-child(3) { animation-delay: .4s; }
-@keyframes cl-dot { 0%, 100% { opacity: .2; } 40% { opacity: 1; } }
-.cl-steps { position: relative; height: 16px; width: 170px; text-align: center; font-size: 11px; color: var(--muted); }
-.cl-steps span { position: absolute; inset: 0; opacity: 0; animation: cl-step 3.9s infinite; }
-.cl-steps span:nth-child(2) { animation-delay: 1.3s; }
-.cl-steps span:nth-child(3) { animation-delay: 2.6s; }
-@keyframes cl-step { 0% { opacity: 0; transform: translateY(5px); } 6%, 28% { opacity: 1; transform: none; } 34%, 100% { opacity: 0; transform: translateY(-5px); } }
-@media (prefers-reduced-motion: reduce) { .cl-cap, .cl-base, .cl-ring, .cl-dots i, .cl-steps span { animation: none; } .cl-steps span:first-child { opacity: 1; } }
+/* building: a small chip that fades in only when a build takes a moment */
+.build-chip { opacity: 0; animation: chip-in .2s ease .35s forwards; }
+.build-chip.now { animation-delay: 0s; }
+@keyframes chip-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }

@@ -339,14 +339,14 @@ export function DepthPanel({ d, set }: PanelProps) {
 }
 
 /* ---------------- Switch ---------------- */
-export function SwitchPanel({ d, set, model }: PanelProps & { showSwitch: boolean; setShowSwitch: (v: boolean) => void }) {
+export function SwitchPanel({ d, set, model }: PanelProps) {
   const up = useUpd(set, "mech");
   const m = d.mech;
   return (
     <>
-      <Section title="Click mechanism" hint="Uses an MX-style keyboard switch. Socket: your clicker-base · switch in the preview: your clicker-base2.">
+      <Section title="Click mechanism" hint="Uses an MX-style keyboard switch. Socket: clicker-base for the dome cap; for the stem plug, a block with your clicker-base2 shape cut out as the switch hole.">
         <div className="grid grid-cols-2 gap-2">
-          {([["stem", "Stem plug · top2", "Your clicker-top2 cross plug — low, the default", "6×6×4 mm"], ["dome", "Dome cap · top", "Your clicker-top keycap cup — taller, wobble-free", "18×18×10 mm"]] as const).map(([id, name, hint, sz]) => (
+          {([["stem", "Stem plug · top2", "Your clicker-top2 plug, joined under the button top", "6×6×4 mm"], ["dome", "Dome cap · top", "Your clicker-top keycap cup — taller, wobble-free", "18×18×10 mm"]] as const).map(([id, name, hint, sz]) => (
             <button key={id} type="button" onClick={() => up({ kind: id })} className={cx("rounded-2xl border-2 p-3 text-left transition", m.kind === id ? "border-accent bg-accent-soft" : "border-transparent bg-sunk hover:border-line-2")}>
               <div className="text-sm font-bold">{name}</div>
               <div className="mt-0.5 text-[11px] text-muted">{hint}</div>
@@ -464,14 +464,19 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
   if (!model) return null;
   const { shellH, lidZ, lidT } = model.dims;
   const total = lidZ + lidT, H = 190, k = (H - 22) / total, Y = (z: number) => H - 10 - z * k;
-  const capZ = 18.6 + d.fit.seat, capH = d.mech.kind === "dome" ? 10 : 4.2;
+  const dome = d.mech.kind === "dome";
+  // socket: clicker-base (dome set) or clicker-base2 (stem set); switch housing from plate to top
+  const sk = dome ? { bot: 0, top: 18, w: 52, plate: 12, house: 18.6 } : { bot: 0, top: 10, w: 40, plate: 8.6, house: 15.2 };
+  const capZ = sk.house + d.fit.seat, capH = dome ? 10 : 4.2;
+  const inset = d.fit.guide && !d.shell.skirt;
+  const gh = d.fit.travel + d.fit.guideDepth;
   // labels with leader lines, nudged apart so they never overlap
   const raw = [
     { y: Y(lidZ + lidT / 2), t: "Button top", ax: 154 },
     { y: (Y(lidZ) + Y(shellH)) / 2, t: `Press gap ${d.fit.travel.toFixed(1)} mm`, ax: 164, bold: true },
-    { y: Y(capZ + capH / 2), t: "Keycap", ax: 108 },
-    { y: Y(15.3), t: "Switch", ax: 113 },
-    { y: Y(9), t: "Socket", ax: 121 },
+    { y: Y(capZ + capH / 2), t: dome ? "Dome cap" : "Plug (top2)", ax: dome ? 108 : 100 },
+    { y: Y((sk.plate + sk.house) / 2), t: "Switch", ax: 113 },
+    { y: Y((sk.bot + sk.top) / 2), t: dome ? "Socket (base)" : "Socket (base2 hole)", ax: 95 + sk.w / 2 },
     { y: Y(shellH * 0.25), t: `Shell ${shellH.toFixed(1)} mm`, ax: 150 },
   ].sort((a, b) => a.y - b.y);
   const labels: (typeof raw[number] & { ly: number })[] = [];
@@ -480,10 +485,14 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
     <svg viewBox={`0 0 290 ${H}`} className="w-full rounded-xl bg-sunk">
       <rect x="40" y={Y(shellH)} width="110" height={shellH * k} rx="5" fill="#e9e4da" stroke="#0002" />
       <rect x="49" y={Y(shellH)} width="92" height={(shellH - d.under.floor) * k} fill="var(--sunk)" />
-      <rect x="69" y={Y(18)} width="52" height={18 * k} rx="2" fill="#cfc8bb" />
-      <rect x="77" y={Y(18.6)} width="36" height={(18.6 - 12) * k} rx="2" fill="#26262c" />
-      <rect x="82" y={Y(capZ + capH)} width="26" height={capH * k} rx="3" fill="#fdfcf8" stroke="#0003" />
-      <rect x="36" y={Y(lidZ + lidT)} width="118" height={lidT * k} rx="3" fill={d.colors.lid} />
+      <rect x={95 - sk.w / 2} y={Y(sk.top)} width={sk.w} height={(sk.top - sk.bot) * k} rx="2" fill="#cfc8bb" />
+      <rect x="77" y={Y(sk.house)} width="36" height={(sk.house - sk.plate) * k} rx="2" fill="#26262c" />
+      <rect x={dome ? 82 : 87} y={Y(capZ + capH)} width={dome ? 26 : 16} height={capH * k} rx="3" fill={dome && !d.fit.fuse ? "#fdfcf8" : d.colors.lid} stroke="#0003" />
+      {inset && <>
+        <rect x="51" y={Y(lidZ)} width="5" height={gh * k} fill={d.colors.lid} />
+        <rect x="134" y={Y(lidZ)} width="5" height={gh * k} fill={d.colors.lid} />
+      </>}
+      <rect x={inset ? 51 : 36} y={Y(lidZ + lidT)} width={inset ? 88 : 118} height={lidT * k} rx="3" fill={d.colors.lid} />
       <path d={`M164 ${Y(lidZ)}V${Y(shellH)}M160 ${Y(lidZ)}h8M160 ${Y(shellH)}h8`} stroke="var(--accent)" strokeWidth="2" />
       {labels.map((l) => (
         <g key={l.t}>
@@ -516,6 +525,15 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
         <Toggle label="Auto-grow to fit the switch" checked={f.autoGrow} onChange={(v) => up({ autoGrow: v })}
           tip="When a shape is too small or too thin for the switch socket, the clicker grows a little by itself instead of showing an error." />
       </Section>
+      <Section title="Inner wall" hint="A wall under the button top that slides down inside the base, so the button stays straight and doesn't wobble.">
+        <Toggle label="Inner wall" checked={f.guide} onChange={(v) => up({ guide: v })} tip="Printed as one piece with the button top. It keeps clear of the switch socket." />
+        {f.guide && (
+          <>
+            <Slider label="Goes in by" unit="mm" min={1} max={8} step={0.5} def={D0.fit.guideDepth} value={f.guideDepth} onChange={(v) => setF({ guideDepth: v })} tip="How far the wall reaches into the base when the button is not pressed." />
+            <Slider label="Thickness" unit="mm" min={1.2} max={3} step={0.1} def={D0.fit.guideWall} value={f.guideWall} onChange={(v) => setF({ guideWall: v })} />
+          </>
+        )}
+      </Section>
       <Section title="How it stacks up" hint="Side view of your clicker, to scale.">
         <StackDiagram d={d} model={model} />
         <Slider label="Press gap" unit="mm" min={3.6} max={7} step={0.05} def={D0.fit.travel} value={f.travel} onChange={(v) => setF({ travel: v })}
@@ -525,10 +543,10 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
         {!adv ? <p className="text-xs text-muted">Only needed if a test print came out too tight or too loose.</p> : (
           <>
             <Slider label="Keycap seat" unit="mm" min={-1} max={2} step={0.05} def={D0.fit.seat} value={f.seat} onChange={(v) => setF({ seat: v })} tip="Moves the keycap up or down on the switch stem. Raise it if the keycap hits the switch body." />
-            <Slider label="Lid clearance" unit="mm" min={0.2} max={1.5} step={0.05} def={D0.fit.skirtGap} value={f.skirtGap} onChange={(v) => setF({ skirtGap: v })} tip="Air gap around the cover skirt, so the button doesn't rub on the shell." />
+            <Slider label="Lid clearance" unit="mm" min={0.2} max={1.5} step={0.05} def={D0.fit.skirtGap} value={f.skirtGap} onChange={(v) => setF({ skirtGap: v })} tip="Air gap around the inner wall and the cover skirt, so the button doesn't rub on the base." />
             <Slider label="Socket fit" min={0.96} max={1.06} step={0.005} def={1} value={f.sockScale} onChange={(v) => setF({ sockScale: v })} format={(v) => `${(v * 100).toFixed(1)}%`} tip="Make the switch hole bigger (above 100%) if the switch is hard to push in, smaller if it falls out." />
             <Slider label="Keycap fit" min={0.96} max={1.06} step={0.005} def={1} value={f.capScale} onChange={(v) => setF({ capScale: v })} format={(v) => `${(v * 100).toFixed(1)}%`} tip="Bigger if the keycap is too tight on the stem, smaller if it's loose." />
-            <Toggle label="Print keycap fused to the top" checked={f.fuse} onChange={(v) => up({ fuse: v })} tip="One piece instead of gluing, but it needs supports when printing." />
+            {d.mech.kind === "dome" && <Toggle label="Print dome cap joined to the top" checked={f.fuse} onChange={(v) => up({ fuse: v })} tip="One piece instead of gluing. The top2 stem plug is always joined to the top." />}
           </>
         )}
       </Section>

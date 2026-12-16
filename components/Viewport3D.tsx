@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Model, Part } from "@/lib/build";
 
-export interface ViewOpts { exploded: boolean; showSwitch: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
+export interface ViewOpts { exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
 
 type DragApi = {
   selected: string | null;
@@ -17,24 +17,25 @@ type DragApi = {
 
 const textId = (key: string) => (key.startsWith("txt-") ? key.slice(4) : key.startsWith("halo-") ? key.slice(5) : null);
 
-export type Picked = { idx: number; piece: number } | null;
+/** the pieces of the picture picked for editing (one or many) */
+export type Picked = { idx: number; piece: number }[];
 /** what a click on the picture hit: its colour, the edited piece (if any) and the spot in mm */
-export type PickHit = { idx: number; piece?: number; x: number; y: number };
+export type PickHit = { idx: number; piece?: number; x: number; y: number; add?: boolean };
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-function PartMesh({ p, clip, api, picked, onPick }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number }, at: THREE.Vector3) => void }) {
+function PartMesh({ p, clip, api, picked, onPick }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void }) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
-  const sel = (tid && api?.selected === tid) || (ak !== null && picked != null && ak.piece === picked.piece && ak.idx === picked.idx);
+  const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
   return (
     <mesh geometry={p.geo} castShadow receiveShadow
       position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
       onPointerDown={tid ? (e) => { e.stopPropagation(); api!.start(tid, e); } : undefined}
       onPointerMove={tid ? (e) => api!.move(e) : undefined}
       onPointerUp={tid ? (e) => api!.end(e) : undefined}
-      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onPick(ak, e.point.clone()); } : undefined}
+      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); } : undefined}
       onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
       onPointerOut={tid || ci !== null ? () => { document.body.style.cursor = ""; } : undefined}>
       <meshPhysicalMaterial
@@ -95,12 +96,22 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
 
 function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey }: Props) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
-  const parts = model?.parts ?? [];
-  const lidLift = opts.exploded && model ? model.dims.shellH * 0.85 + 16 : 0;
-  const capLift = opts.exploded ? lidLift * 0.55 : 0;
-  const size = model ? Math.max(model.dims.w, model.dims.d, model.dims.top) : 50;
+  const parts = useMemo(() => model?.parts ?? [], [model]);
+  // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
+  const lidMin = useMemo(() => {
+    let z = Infinity;
+    for (const p of parts) if (p.stage === "lid") { p.geo.computeBoundingBox(); z = Math.min(z, p.geo.boundingBox!.min.z); }
+    return Number.isFinite(z) ? z : 0;
+  }, [parts]);
+  const apart = opts.exploded && model ? model.dims.w / 2 + 6 : 0;
+  const lidLift = apart && model ? model.dims.shellH * 0.6 + 8 - lidMin : 0;
+  // the base floats too, so both pieces hover above the bed with their shadows under them
+  const baseLift = apart && model ? model.dims.shellH * 0.6 + 8 : 0;
+  const capLift = opts.exploded && model ? model.dims.shellH * 1.6 + 16 : 0;
+  const size = model ? Math.max(model.dims.w * (opts.exploded ? 2.1 : 1), model.dims.d, model.dims.top) : 50;
   const mech = model?.mech ?? [0, 0];
   const root = useRef<THREE.Group>(null);
+  const lidRef = useRef<THREE.Group>(null);
   const api = useTextDrag(selected, onSelect, onMoveText, root);
   // assemble animation: runs when a model for a new picture / new build mode arrives
   const intro = useRef(1);
@@ -136,13 +147,12 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
       {/* model: built Z-up in mm, so tip it onto the Y-up scene */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group ref={root} position={[-mech[0], -mech[1], 0]}>
-          <Lift to={0} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
-          {opts.showSwitch && <Lift to={0} intro={intro} fly={flyBase * 0.6} delay={0.15}>{parts.filter((p) => p.stage === "switch").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>}
-          <Lift to={capLift} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
-          <Lift to={lidLift} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} api={api} picked={picked} onPick={onPick ? (k, at) => { const l = root.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+          <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
+          <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
+          <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} api={api} picked={picked} onPick={onPick ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
         </group>
       </group>
-      <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} target={[0, size * 0.45, 0]} />
+      <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} target={[0, size * 0.2, 0]} />
     </>
   );
 }
@@ -160,16 +170,19 @@ const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
  * Moves a stage group smoothly towards its target height. While a fresh model
  * assembles, each stage drops in from `fly` mm above, one after another.
  */
-function Lift({ to, children, intro, fly = 0, delay = 0 }: { to: number; children: React.ReactNode; intro?: React.RefObject<number>; fly?: number; delay?: number }) {
-  const ref = useRef<THREE.Group>(null);
+function Lift({ to, x = 0, gref, children, intro, fly = 0, delay = 0 }: { to: number; x?: number; gref?: React.RefObject<THREE.Group | null>; children: React.ReactNode; intro?: React.RefObject<number>; fly?: number; delay?: number }) {
+  const own = useRef<THREE.Group>(null);
+  const ref = gref ?? own;
   useFrame((_, dt) => {
     const g = ref.current;
     if (!g) return;
     const t = intro ? ease((intro.current - delay) / (1 - delay)) : 1;
     const target = to + (1 - t) * fly;
-    if (intro && intro.current < 1) { g.position.z = target; g.scale.setScalar(0.6 + 0.4 * t); g.visible = t > 0.001 || fly === 0; return; }
+    if (intro && intro.current < 1) { g.position.z = target; g.position.x = x; g.scale.setScalar(0.6 + 0.4 * t); g.visible = t > 0.001 || fly === 0; return; }
     g.scale.setScalar(1); g.visible = true;
-    g.position.z += (target - g.position.z) * Math.min(1, dt * 8);
+    const k = Math.min(1, dt * 8);
+    g.position.z += (target - g.position.z) * k;
+    g.position.x += (x - g.position.x) * k;
   });
   return <group ref={ref}>{children}</group>;
 }
@@ -183,9 +196,9 @@ function Fit({ size }: { size: number }) {
     if (Math.abs(done.current - size) < size * 0.35) return;
     done.current = size;
     // narrow windows need the camera further back so the whole clicker fits across
-    const d = Math.max(170, size * 5.2) * Math.max(1, 1.45 / aspect);
+    const d = Math.max(110, size * 3.4) * Math.max(1, 1.45 / aspect);
     camera.position.set(d * 0.42, d * 0.55, d * 0.72);
-    camera.lookAt(0, size * 0.45, 0);
+    camera.lookAt(0, size * 0.2, 0);
   }, [size, camera, aspect]);
   return null;
 }

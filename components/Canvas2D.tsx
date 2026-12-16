@@ -77,7 +77,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
       <svg
         ref={svg} viewBox={`${vb.x} ${vb.y} ${vb.w} ${vb.h}`} className="h-full w-full touch-none select-none"
         onPointerMove={move}
-        onPointerUp={() => { if (drag && !drag.moved && drag.idx !== undefined) onPick({ idx: drag.idx, piece: drag.piece, x: drag.sx, y: drag.sy }); setDrag(null); }}
+        onPointerUp={(e) => { if (drag && !drag.moved && drag.idx !== undefined) onPick({ idx: drag.idx, piece: drag.piece, x: drag.sx, y: drag.sy, add: e.shiftKey || e.ctrlKey || e.metaKey }); setDrag(null); }}
         onPointerDown={() => { onSelect(null); onPick(null); }}
       >
         <defs>
@@ -103,8 +103,8 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
             <path key={`${r.idx}-${r.piece ?? "x"}`} d={D(r.paths)} fill={r.color} fillRule="evenodd"
               onPointerDown={(e) => start(e, { kind: artMovable ? "art" : "pick", idx: r.idx, piece: r.piece, ox: design.shape.artX, oy: design.shape.artY })} />
           ))}
-          {model.regions.filter((r) => picked && r.idx === picked.idx && r.piece === picked.piece).map((r) => (
-            <g key="hl" pointerEvents="none">
+          {model.regions.filter((r) => picked.some((q) => r.idx === q.idx && r.piece === q.piece)).map((r) => (
+            <g key={`hl-${r.idx}-${r.piece}`} pointerEvents="none">
               <path d={D(r.paths)} fill="none" stroke="#fff" strokeWidth={unit * 3.2} fillRule="evenodd" />
               <path d={D(r.paths)} fill="none" stroke="#ff8a1f" strokeWidth={unit * 2} strokeDasharray={`${unit * 4} ${unit * 3}`} fillRule="evenodd" />
             </g>

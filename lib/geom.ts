@@ -356,3 +356,42 @@ export function mergeSimple(list: (THREE.BufferGeometry | null | undefined)[]): 
 /** Polygons -> SVG path data (y flipped so +y is up on screen). */
 export const toSvgD = (a: Paths) =>
   a.map((p) => "M" + p.map((q) => `${(q.X / SC).toFixed(2)} ${(-q.Y / SC).toFixed(2)}`).join("L") + "Z").join("");
+
+/** Cross-section of a closed mesh at height z, as filled areas. */
+export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
+  const pos = g.getAttribute("position");
+  const idx = g.index;
+  const n = idx ? idx.count : pos.count;
+  const v = (i: number) => { const k = idx ? idx.getX(i) : i; return [pos.getX(k), pos.getY(k), pos.getZ(k)]; };
+  const key = (x: number, y: number) => `${Math.round(x * 1e4)},${Math.round(y * 1e4)}`;
+  const pt = new Map<string, [number, number]>();
+  const adj = new Map<string, string[]>();
+  const link = (a: string, b: string) => { if (!adj.has(a)) adj.set(a, []); adj.get(a)!.push(b); };
+  for (let t = 0; t < n; t += 3) {
+    const p = [v(t), v(t + 1), v(t + 2)];
+    const hit: [number, number][] = [];
+    for (let e = 0; e < 3; e++) {
+      const a = p[e], b = p[(e + 1) % 3];
+      if ((a[2] - z) * (b[2] - z) < 0) { const u = (z - a[2]) / (b[2] - a[2]); hit.push([a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])]); }
+    }
+    if (hit.length !== 2) continue;
+    const ka = key(hit[0][0], hit[0][1]), kb = key(hit[1][0], hit[1][1]);
+    if (ka === kb) continue;
+    pt.set(ka, hit[0]); pt.set(kb, hit[1]); link(ka, kb); link(kb, ka);
+  }
+  // walk each loop; edges are undirected because triangle edge order says nothing about direction
+  const polys: [number, number][][] = [];
+  const seen = new Set<string>();
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue;
+    const poly: [number, number][] = [];
+    let prev = "", k = start;
+    while (k && !seen.has(k)) {
+      seen.add(k); poly.push(pt.get(k)!);
+      const nb = adj.get(k)!.find((x) => x !== prev && !seen.has(x)) ?? "";
+      prev = k; k = nb;
+    }
+    if (poly.length > 2) polys.push(poly);
+  }
+  return evenOdd(fromPoints(polys));
+}

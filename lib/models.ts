@@ -5,7 +5,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 export interface MechModels {
   socket: THREE.BufferGeometry;   // clicker-base: 24×24×18 MX switch socket
   dome: THREE.BufferGeometry;     // clicker-top: 18×18×10 cup keycap with cross hole
-  slimSocket: THREE.BufferGeometry; // clicker-base2: 15.7 mm low profile seat
+  slimSocket: THREE.BufferGeometry; // clicker-base2: switch-shaped hole, cut out of the stem-set socket
   stem: THREE.BufferGeometry;     // clicker-top2: 6 mm cross-stem plug
 }
 
