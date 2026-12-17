@@ -300,22 +300,22 @@ export function ShellPanel({ d, set, art }: PanelProps) {
         <Section title="Pattern size">
           <div className="space-y-3">
             <div className="flex items-center gap-2">
-              <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
+              <div className="flex-1 min-w-0"><Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." /></div>
               <ValidationIndicator validation={getVal("depth")} compact />
             </div>
             <div className="flex items-center gap-2">
-              <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} />
+              <div className="flex-1 min-w-0"><Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} /></div>
               <ValidationIndicator validation={getVal("period")} compact />
             </div>
             {s.texture === "custom" && (
               <div className="flex items-center gap-2">
-                <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />
+                <div className="flex-1 min-w-0"><Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." /></div>
                 <ValidationIndicator validation={getVal("rows")} compact />
               </div>
             )}
             {s.texture === "swirl" && (
               <div className="flex items-center gap-2">
-                <Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} />
+                <div className="flex-1 min-w-0"><Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} /></div>
                 <ValidationIndicator validation={getVal("twist")} compact />
               </div>
             )}
@@ -325,16 +325,16 @@ export function ShellPanel({ d, set, art }: PanelProps) {
       <Section title="Build">
         <div className="space-y-3">
           <div className="flex items-center gap-2">
-            <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
+            <div className="flex-1 min-w-0"><Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." /></div>
             <ValidationIndicator validation={getVal("wallThickness")} compact />
           </div>
           <div className="flex items-center gap-2">
-            <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
-              tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
+            <div className="flex-1 min-w-0"><Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
+              tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} /></div>
             <ValidationIndicator validation={getVal("extraHeight")} compact />
           </div>
           <div className="flex items-center gap-2">
-            <Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." />
+            <div className="flex-1 min-w-0"><Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." /></div>
             <ValidationIndicator validation={getVal("softEdge")} compact />
           </div>
         </div>
