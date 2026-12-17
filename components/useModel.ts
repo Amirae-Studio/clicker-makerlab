@@ -53,14 +53,16 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
   useEffect(() => {
     // Don't send to worker if validation fails
     if (buildBlocked) {
-      console.warn("Build skipped: validation failed", validation);
       return;
     }
-    const id = ++seq.current;
-    sent.current.clear();
-    sent.current.set(id, { design, art, locked });
-    worker.current?.postMessage({ id, design, art, locked } satisfies BuildRequest);
-  }, [design, art, locked, buildBlocked, validation]);
+    const timer = setTimeout(() => {
+      const id = ++seq.current;
+      sent.current.clear();
+      sent.current.set(id, { design, art, locked });
+      worker.current?.postMessage({ id, design, art, locked } satisfies BuildRequest);
+    }, 35);
+    return () => clearTimeout(timer);
+  }, [design, art, locked, buildBlocked]);
 
   const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked;
   return { model, building, validation, buildBlocked };
