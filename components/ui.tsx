@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Pipette, RotateCcw } from "lucide-react";
 import { SWATCHES } from "@/lib/types";
+import { type ParamValidation } from "@/lib/validate";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -245,6 +246,51 @@ export function Note({ children, tone = "info" }: { children: ReactNode; tone?: 
       tone === "info" && "bg-sunk text-ink-2",
       tone === "fun" && "bg-grape-soft text-ink")}>
       {children}
+    </div>
+  );
+}
+
+export interface ValidationIndicatorProps {
+  validation: ParamValidation | undefined;
+  compact?: boolean;
+}
+
+export function ValidationIndicator({ validation, compact = false }: ValidationIndicatorProps) {
+  if (!validation || validation.state === "normal") return null;
+
+  const isError = validation.state === "error";
+  const icon = isError ? (
+    <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" y1="8" x2="12" y2="12" />
+      <line x1="12" y1="16" x2="12.01" y2="16" />
+    </svg>
+  ) : (
+    <svg className="size-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+      <line x1="12" y1="9" x2="12" y2="13" />
+      <line x1="12" y1="17" x2="12.01" y2="17" />
+    </svg>
+  );
+
+  return (
+    <div
+      className={cx(
+        "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-all",
+        compact ? "text-[10px] px-2 py-1" : "",
+        isError
+          ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300 border border-red-200 dark:border-red-800"
+          : "bg-amber-50 text-amber-800 dark:bg-amber-900/20 dark:text-amber-300 border border-amber-200 dark:border-amber-800"
+      )}
+      title={validation.message}
+    >
+      {icon}
+      <span className="whitespace-nowrap">{validation.message}</span>
+      {validation.safeValue !== undefined && !compact && (
+        <Btn variant="ghost" onClick={() => {}} className="ml-1 h-5 px-1.5 text-[10px]">
+          Fix
+        </Btn>
+      )}
     </div>
   );
 }

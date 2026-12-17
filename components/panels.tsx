@@ -9,8 +9,9 @@ import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
 import { uid, DEFAULT_DESIGN as D0, FIT_PRESETS } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
-import { Section, Slider, Toggle, Segmented, Tile, ColorPick, Btn, Note, Label, cx } from "./ui";
+import { Section, Slider, Toggle, Segmented, Tile, ColorPick, Btn, Note, Label, cx, ValidationIndicator } from "./ui";
 import FontPicker from "./FontPicker";
+import { validateShellGeometry } from "@/lib/validate";
 
 export type SetD = (f: (d: Design) => Design) => void;
 export interface PanelProps { d: Design; set: SetD; model: Model | null; art: Artwork | null }
@@ -193,8 +194,62 @@ export function ShellPanel({ d, set, art }: PanelProps) {
   const [busy, setBusy] = useState(false);
   const applyWord = async (word = cu.word, font = cu.font) => { setBusy(true); try { upC({ kind: "word", word, font, src: await wordTileSrc(word, font) }); } finally { setBusy(false); } };
   const pickCustom = () => { up({ texture: "custom", period: Math.max(s.period, 12), depth: Math.max(s.depth, 1) }); if (!cu.src) void applyWord(); };
+
+  // Run validation for UI feedback
+  const validation = validateShellGeometry(d);
+  const params = validation.params;
+
+  // Helper to get validation for a specific shell param
+  const getVal = (key: keyof typeof params) => params[key];
+
+  // Show validation summary if there are warnings or errors
+  const hasWarnings = validation.overall === "warning";
+  const hasErrors = validation.overall === "error";
+
   return (
     <>
+      {(hasWarnings || hasErrors) && (
+        <div
+          className={cx(
+            "mb-4 rounded-xl px-4 py-3 text-sm border",
+            hasErrors
+              ? "bg-red-50 text-red-800 border-red-200 dark:bg-red-900/20 dark:text-red-300 dark:border-red-800"
+              : "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-900/20 dark:text-amber-300 dark:border-amber-800"
+          )}
+          role="alert"
+        >
+          <div className="flex items-start gap-2">
+            {hasErrors ? (
+              <svg className="size-5 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="12" cy="12" r="10" />
+                <line x1="12" y1="8" x2="12" y2="12" />
+                <line x1="12" y1="16" x2="12.01" y2="16" />
+              </svg>
+            ) : (
+              <svg className="size-5 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                <line x1="12" y1="9" x2="12" y2="13" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+            )}
+            <div className="flex-1">
+              <p className="font-semibold">
+                {hasErrors ? "Geometry build blocked" : "Geometry approaching limits"}
+              </p>
+              <p className="mt-0.5 text-[12px] opacity-90">
+                {hasErrors
+                  ? "Some parameters exceed safe limits. Adjust the highlighted controls below to proceed."
+                  : "Some parameters are approaching limits. The model will still build, but consider adjusting."}
+              </p>
+              {validation.exceedsVertexLimit && (
+                <p className="mt-1.5 text-[11px] font-mono opacity-80">
+                  Estimated {validation.estimatedVertices.toLocaleString()} vertices (limit: 500,000)
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       <Section title="Wall pattern" hint="Sculpted into the outside of the shell — pick one or make your own.">
         <div className="grid grid-cols-3 gap-2">
           {TEXTURES.map((t) => (
@@ -243,17 +298,46 @@ export function ShellPanel({ d, set, art }: PanelProps) {
       )}
       {s.texture !== "smooth" && (
         <Section title="Pattern size">
-          <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
-          <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} />
-          {s.texture === "custom" && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
-          {s.texture === "swirl" && <Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} />}
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
+              <ValidationIndicator validation={getVal("depth")} compact />
+            </div>
+            <div className="flex items-center gap-2">
+              <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} />
+              <ValidationIndicator validation={getVal("period")} compact />
+            </div>
+            {s.texture === "custom" && (
+              <div className="flex items-center gap-2">
+                <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />
+                <ValidationIndicator validation={getVal("rows")} compact />
+              </div>
+            )}
+            {s.texture === "swirl" && (
+              <div className="flex items-center gap-2">
+                <Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} />
+                <ValidationIndicator validation={getVal("twist")} compact />
+              </div>
+            )}
+          </div>
         </Section>
       )}
       <Section title="Build">
-        <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
-        <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
-          tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
-        <Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." />
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
+            <ValidationIndicator validation={getVal("wallThickness")} compact />
+          </div>
+          <div className="flex items-center gap-2">
+            <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
+              tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
+            <ValidationIndicator validation={getVal("extraHeight")} compact />
+          </div>
+          <div className="flex items-center gap-2">
+            <Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." />
+            <ValidationIndicator validation={getVal("softEdge")} compact />
+          </div>
+        </div>
         <Toggle label="Accent band" checked={s.band} onChange={(v) => up({ band: v })}
           tip={<><Sketch kind="band" />A ring of a <b>second colour</b> at the top of the shell, like a stripe. Pick its colour in Palette. Needs a multi-colour printer (or a filament swap).</>} />
         {s.band && <Slider label="Band height" unit="mm" min={1} max={8} step={0.2} def={3} value={s.bandHeight} onChange={(v) => up({ bandHeight: v })} />}
