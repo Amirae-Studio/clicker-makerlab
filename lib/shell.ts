@@ -146,7 +146,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const varies = (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
   const dz = varies ? Math.min(custom ? 0.3 : 0.4, H / 30) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
-  const bevelSteps = 6;
+  const bevelSteps = r > 0.2 ? 10 : 6;
   for (let k = 1; k < bevelSteps; k++) {
     const t = r * (1 - Math.cos((k / bevelSteps) * Math.PI / 2));
     zs.add(snap(t)); zs.add(snap(H - t));

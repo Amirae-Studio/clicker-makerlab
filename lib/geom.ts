@@ -29,7 +29,7 @@ export const evenOdd = (a: Paths) => run(C.ClipType.ctUnion, a, [], C.PolyFillTy
  * so the same code runs on the page and inside the build worker.
  * Handles M L H V C S Q T Z (absolute and relative); arcs become straight lines.
  */
-export function parsePathD(d: string, div = 10): [number, number][][] {
+export function parsePathD(d: string, div = 14): [number, number][][] {
   const tok = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g) ?? [];
   const out: [number, number][][] = [];
   let cur: [number, number][] = [];
@@ -79,7 +79,7 @@ export function parsePathD(d: string, div = 10): [number, number][][] {
 }
 
 /** SVG path data -> polygons through a transform (even-odd, so holes stay holes). */
-export function fromSvgPath(d: string, tf: (x: number, y: number) => [number, number], div = 10): Paths {
+export function fromSvgPath(d: string, tf: (x: number, y: number) => [number, number], div = 14): Paths {
   if (!d || !d.trim()) return [];
   try {
     const raw: Paths = parsePathD(d, div).map((pts) => pts.map(([px, py]) => {
@@ -95,7 +95,7 @@ export function fromSvgPath(d: string, tf: (x: number, y: number) => [number, nu
 /** Grow (d > 0) or shrink (d < 0) with round joins. */
 export function offset(a: Paths, d: number): Paths {
   if (!a.length || Math.abs(d) < 1e-4) return a;
-  const co = new C.ClipperOffset(2, 0.01 * SC);
+  const co = new C.ClipperOffset(2, 0.003 * SC);
   co.AddPaths(a, C.JoinType.jtRound, C.EndType.etClosedPolygon);
   const out: Paths = [];
   co.Execute(out, d * SC);
@@ -139,7 +139,7 @@ export const fromPoints = (polys: [number, number][][]): Paths =>
 
 export const toPts = (p: Pt[]): [number, number][] => p.map((q) => [q.X / SC, q.Y / SC]);
 
-export function circle(cx: number, cy: number, r: number, n = 64): Paths {
+export function circle(cx: number, cy: number, r: number, n = 128): Paths {
   const pts: [number, number][] = [];
   for (let i = 0; i < n; i++) { const t = (i / n) * Math.PI * 2; pts.push([cx + Math.cos(t) * r, cy + Math.sin(t) * r]); }
   return fromPoints([pts]);
