@@ -11,6 +11,7 @@ import { textPaths } from "./fonts";
 import { colorOf } from "./colors";
 import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
+import { validateShellGeometry, getValidationSummary, type ValidationResult } from "./validate";
 
 export type Stage = "shell" | "lid" | "cap" | "switch";
 export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean }
@@ -161,6 +162,18 @@ export function buildModel(inp: BuildInput): Model {
   const warnings: string[] = [];
   const notes: string[] = [];
   const parts: Part[] = [];
+
+  /* ---------- geometry safety validation (runs BEFORE any expensive geometry) ---------- */
+  const validation = validateShellGeometry(d);
+  const summary = getValidationSummary(validation);
+  if (validation.overall === "error") {
+    warnings.push(...summary.errors, ...summary.warnings);
+    // Build a minimal safe model to preserve preview
+    return buildSafeFallbackModel(d, validation, parts, warnings, notes);
+  }
+  if (validation.overall === "warning") {
+    warnings.push(...summary.warnings.filter(w => !w.includes("approaching limit")));
+  }
 
   /* ---------- removed pieces take their area out of the clicker's shape too ---------- */
   if (artGeo && art?.pieces?.some((e) => e.hide)) {
@@ -472,5 +485,34 @@ export function buildModel(inp: BuildInput): Model {
   return {
     parts, outline, lidOutline, cavity, regions, texts: textGeo, mech, socketFoot, charm, feet, artMap: artGeo?.map ?? null,
     dims: { shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
+  };
+}
+
+/** Minimal safe fallback model when validation fails — preserves last valid preview structure */
+function buildSafeFallbackModel(d: Design, validation: ValidationResult, parts: Part[], warnings: string[], notes: string[]): Model {
+  // Add validation warnings as top-level warnings
+  const summary = getValidationSummary(validation);
+  warnings.push(...summary.errors, ...summary.warnings);
+
+  // Create minimal shell geometry (simple cylinder) to keep preview alive
+  // Use already-imported geom functions (circle, extrude, union, bounds from top of file)
+  const radius = Math.max(10, d.shape.size / 2);
+  const outline = circle(0, 0, radius, 32);
+  const shellH = Math.max(20, (d.shape.size + d.shell.extra) || 30);
+
+  const shellGeo = extrude(outline, shellH, 0);
+  const shellColor = d.colors.shell;
+  if (shellGeo) {
+    parts.push({ key: "shell", name: "Shell (fallback)", geo: shellGeo, color: shellColor, stage: "shell", print: true });
+  }
+
+  const all = union(outline, outline);
+  const ab = bounds(all) ?? { cx: 0, cy: 0, w: radius * 2, h: radius * 2 };
+  const topZ = parts.reduce((m, p) => { p.geo.computeBoundingBox(); return Math.max(m, p.geo.boundingBox!.max.z); }, 0);
+
+  return {
+    parts, outline, lidOutline: outline, cavity: outline, regions: [], texts: [],
+    mech: [0, 0], socketFoot: [], charm: [], feet: [], artMap: null,
+    dims: { shellH, lidZ: shellH, lidT: 2, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown: 1,
   };
 }

@@ -11,6 +11,7 @@ import { tileFromSrc } from "./tiles";
 import type { TileSampler } from "./shell";
 import type { Artwork, Design } from "./types";
 import type { Paths } from "./geom";
+import { validateShellGeometry, getValidationSummary } from "./validate";
 
 export interface BuildRequest { id: number; design: Design; art: Artwork | null; locked: Paths | null }
 export interface WirePart { key: string; name: string; color: string; stage: Model["parts"][number]["stage"]; print: boolean; pos: Float32Array; nrm: Float32Array | null }
@@ -39,6 +40,15 @@ async function pump() {
 async function handle({ id, design, art, locked }: BuildRequest) {
   const t0 = performance.now();
   await modelsP;
+
+  /* ---------- geometry safety validation (runs BEFORE any expensive geometry) ---------- */
+  const validation = validateShellGeometry(design);
+  const summary = getValidationSummary(validation);
+  if (validation.overall === "error") {
+    self.postMessage({ id, ok: false, error: [...summary.errors, ...summary.warnings].join("; ") } satisfies BuildReply);
+    return;
+  }
+
   const fam = [...new Set([...design.texts.map((t) => t.font), design.under.text ? design.under.font : ""].filter((f) => f && !fonts.has(f) && !badFonts.has(f)))];
   const missing: string[] = [];
   await Promise.all(fam.map((f) => loadFont(f).then((font) => fonts.set(f, font)).catch(() => { badFonts.add(f); missing.push(f); })));
