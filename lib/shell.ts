@@ -122,8 +122,8 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   if (!inner0) return null;
 
   const textured = o.texture !== "smooth" && o.depth > 0;
-  const aroundStep = textured ? Math.max(0.22, Math.min(0.45, o.period / 14)) : 0.45;
-  const ring = resample(main, aroundStep, textured ? 1400 : 1100);
+  const aroundStep = textured ? Math.max(0.18, Math.min(0.45, o.period / 16)) : 0.45;
+  const ring = resample(main, aroundStep, textured ? 1600 : 1100);
   const N = ring.length;
   // arc length + outward normals (ring is CCW, so outward is to the right)
   const s: number[] = [0], nrm: [number, number][] = [];
@@ -139,14 +139,14 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const custom = o.texture === "custom" && o.tile;
   const upReps = custom
     ? Math.max(1, o.rows && o.rows > 0 ? Math.round(o.rows) : Math.round(H / Math.max(1.2, (L / reps0(L, o.period)) * o.tile!.aspect)))
-    : Math.max(1, Math.round(H / Math.max(1.2, o.period * 0.9)));
+    : Math.max(1, Math.round(H / Math.max(1.2, o.period * (o.texture === "bubbles" ? 0.866 : 0.9))));
   const r = Math.max(0, Math.min(o.soft, o.wall * 0.7, H / 4));
   const fadeLen = Math.max(0.9, r + 0.4);
 
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
   const varies = (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
-  const dz = varies ? Math.max(0.2, Math.min(custom ? 0.25 : 0.35, o.period / 12, H / 30)) : H / 2;
+  const dz = varies ? Math.max(0.18, Math.min(custom ? 0.25 : 0.3, o.period / 16, H / 30)) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = r > 0.2 ? 10 : 6;
   for (let k = 1; k < bevelSteps; k++) {
