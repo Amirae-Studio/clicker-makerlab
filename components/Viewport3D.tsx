@@ -137,7 +137,8 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
       {/* print bed */}
       <group position={[0, -0.01, 0]} onPointerDown={() => { onSelect(null); onPick?.(null); }}>
         <RoundedBox args={[opts.bed.w, 2, opts.bed.d]} radius={6} smoothness={4} position={[0, -1, 0]} receiveShadow>
-          <meshStandardMaterial color={opts.plate} roughness={0.85} />
+          {/* see-through, so the underside of the clicker can be seen from below */}
+          <meshStandardMaterial color={opts.plate} roughness={0.85} transparent opacity={0.35} depthWrite={false} />
         </RoundedBox>
         <Grid args={[opts.bed.w, opts.bed.d]} cellSize={5} sectionSize={50} cellThickness={0.6} sectionThickness={1.1}
           cellColor={opts.dark ? "#2e2e35" : "#c9c9c4"} sectionColor={opts.dark ? "#44444c" : "#adada7"} fadeDistance={900} position={[0, 0.02, 0]} />

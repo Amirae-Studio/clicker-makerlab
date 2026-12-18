@@ -204,7 +204,9 @@ export function buildModel(inp: BuildInput): Model {
   const dome = d.mech.kind === "dome";
   const sockW = dome ? 24 : 15.7 + 2 * BASE2_WALL;
   const foot = (m: [number, number]) => roundRect(m[0], m[1], sockW * sock, sockW * sock, dome ? 2.4 : 0.8);
-  const fits = (cav: Paths, m: [number, number]) => cav.length > 0 && area(subtract(foot(m), offset(cav, 0.05))) <= 0.4;
+  // with the inner wall on, the socket must also stay inside the wall, so the wall can run full height all round
+  const room = d.fit.guide && !d.shell.skirt ? d.fit.skirtGap + d.fit.guideWall + 0.8 : 0;
+  const fits = (cav: Paths, m: [number, number]) => cav.length > 0 && area(subtract(foot(m), offset(cav, 0.05 - room))) <= 0.4;
   const place0 = (cav: Paths): [number, number] => {
     const c: [number, number] = cav.length ? deepestPoint(cav) : [ob.cx, ob.cy];
     return d.mech.auto ? c : [c[0] + d.mech.x, c[1] + d.mech.y];
@@ -277,7 +279,8 @@ export function buildModel(inp: BuildInput): Model {
 
   /* ---------- artwork regions on the lid ---------- */
   const regions: Region[] = [];
-  const artClip = offset(lidOutline, -Math.max(0, d.relief.inset));
+  const round = Math.min(d.relief.bevel, lidT * 0.6); // top edge rounding of the button top
+  const artClip = offset(lidOutline, -Math.max(0, d.relief.inset, round > 0.05 ? round + 0.05 : 0));
   const artTop = lidZ + lidT;
   if (artGeo && art) {
     const edits = art.pieces ?? [];
@@ -308,17 +311,22 @@ export function buildModel(inp: BuildInput): Model {
   const lidColor = d.colors.lid;
   const inlayD = Math.min(0.8, lidT - 0.8);
   if (d.relief.style === "inlay" && regions.length) {
-    const artUnion = union(regions.flatMap((r) => r.paths));
-    const ring = subtract(lidOutline, artUnion);
-    const plate = mergeSimple([extrude(lidOutline, lidT - inlayD, lidZ, 0), extrude(ring, inlayD, lidZ + lidT - inlayD, 0)]);
-    parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true });
-    regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
+    // flush: one smoothly rounded top; the colours are set into it level with the top surface.
+    // They overlap the top's volume, and slicers give an overlap to the part listed first, so the
+    // colours are listed before the top in the download (see printGroups).
+    const plate = extrude(lidOutline, lidT, lidZ, round);
+    if (plate) parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true });
+    regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + 0.02 + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
   } else {
-    const plate = extrude(lidOutline, lidT, lidZ, Math.min(d.relief.bevel, lidT * 0.3));
+    const plate = extrude(lidOutline, lidT, lidZ, round);
     if (plate) parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true });
   }
+  const flush = d.relief.style === "inlay";
   for (const r of regions) {
-    const g = extrude(r.paths, r.h, r.z, d.relief.style === "pop" ? Math.min(0.35, r.h * 0.3) : 0);
+    // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
+    const extra = r.h - (flush ? inlayD + 0.02 : 0);
+    const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
+    const g = extrude(r.paths, r.h, r.z, bev);
     if (g) parts.push({ key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`, geo: g, color: r.color, stage: "lid", print: true });
   }
   for (const t of lidTexts) {
@@ -348,11 +356,18 @@ export function buildModel(inp: BuildInput): Model {
   if (d.fit.guide) {
     // starts right at the edge of the button top and follows its shape all the way round
     const outer = d.shell.skirt ? offset(cavity, -d.fit.skirtGap) : lidOutline;
-    let ring = subtract(outer, offset(outer, -d.fit.guideWall));
-    ring = subtract(ring, offset(foot(mech), 0.8)); // never touches the switch socket
+    const ring = subtract(outer, offset(outer, -d.fit.guideWall));
+    // where the wall passes over the switch socket it stays whole but ends higher, so a full
+    // press never reaches the socket: no gaps in the wall
+    const overSock = intersect(ring, offset(foot(mech), 0.8));
+    const free = subtract(ring, overSock);
     const gh = d.fit.travel + d.fit.guideDepth;
-    const g = area(ring) > 1 ? extrude(ring, gh + 0.05, lidZ - gh, 0) : null;
+    const g = area(free) > 0.5 ? extrude(free, gh + 0.05, lidZ - gh, 0) : null;
     if (g) joinToLid.push(g);
+    const sockTop = dome ? 18 : 10; // top of the socket block in the base
+    const sh = Math.min(gh, lidZ - (sockTop + d.fit.travel + 0.6));
+    const g2 = area(overSock) > 0.05 && sh > 0.3 ? extrude(overSock, sh + 0.05, lidZ - sh, 0) : null;
+    if (g2) joinToLid.push(g2);
   }
 
   /* ---------- keycap / stem plug from the supplied models ---------- */

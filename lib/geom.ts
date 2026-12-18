@@ -321,18 +321,29 @@ export function islands(a: Paths): Paths[] {
  * Extrude polygons between z and z+depth. `bevel` softly rounds the edges
  * while the side walls still sit exactly on the outline.
  */
+/**
+ * Straight extrusion. With bevel, only the TOP edge is rounded: a straight prism up to the
+ * start of the rounding, capped by a thin rounded slab (its lower rounding hides inside the prism).
+ */
 export function extrude(a: Paths, depth: number, z = 0, bevel = 0): THREE.BufferGeometry | null {
   if (!a.length || depth <= 0.01) return null;
   const shapes = toShapes(a);
   if (!shapes.length) return null;
-  const b = Math.min(bevel, depth * 0.3);
-  const g = b < 0.05
-    ? new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 4 })
-    : new THREE.ExtrudeGeometry(shapes, { depth: depth - 2 * b, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 3, curveSegments: 4 }).translate(0, 0, b);
-  g.deleteAttribute("uv");
-  g.translate(0, 0, z);
-  return g;
+  const b = Math.min(bevel, depth * 0.5);
+  const flat = (h: number, z0: number) => {
+    const g = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 4 });
+    g.deleteAttribute("uv"); g.deleteAttribute("normal");
+    return g.translate(0, 0, z0);
+  };
+  if (b < 0.05) { const g = flat(depth, z); g.computeVertexNormals(); return g; }
+  const cap = new THREE.ExtrudeGeometry(shapes, { depth: 0.001, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 4, curveSegments: 4 });
+  cap.deleteAttribute("uv"); cap.deleteAttribute("normal");
+  cap.translate(0, 0, z + depth - b); // spans z+depth-2b .. z+depth, widest at z+depth-b
+  const parts = [cap];
+  if (depth - b > 0.01) parts.unshift(flat(depth - b + 0.001, z));
+  return mergeSimple(parts);
 }
+
 
 /** Concatenate non-indexed geometries (position only). */
 export function mergeSimple(list: (THREE.BufferGeometry | null | undefined)[]): THREE.BufferGeometry {

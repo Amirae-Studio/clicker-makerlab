@@ -15,7 +15,8 @@ export function printGroups(parts: Part[]): Group[] {
   const by = (s: Part["stage"]) => parts.filter((p) => p.print && p.stage === s);
   return [
     { name: "Shell", parts: by("shell") },
-    { name: "Button top", parts: by("lid"), flip: true },
+    // the plain top goes last: where coloured parts overlap it (flush art), the slicer keeps the colour
+    { name: "Button top", parts: [...by("lid").filter((p) => p.key !== "lid"), ...by("lid").filter((p) => p.key === "lid")], flip: true },
     { name: "Keycap", parts: by("cap") },
   ].filter((g) => g.parts.length);
 }
