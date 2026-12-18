@@ -357,7 +357,7 @@ export function SwitchPanel({ d, set, model }: PanelProps) {
         {model && <Note><Info className="mr-1 inline size-3.5" />Shell {model.dims.shellH.toFixed(1)} mm · button top at {model.dims.lidZ.toFixed(1)} mm · overall {model.dims.top.toFixed(1)} mm tall.</Note>}
       </Section>
       <Section title="Switch position">
-        <Toggle label="Auto-centre" checked={m.auto} onChange={(v) => up({ auto: v, x: 0, y: 0 })} tip="Puts the switch at the roomiest spot inside the shell" />
+        <Toggle label="Auto-centre" checked={m.auto} onChange={(v) => up({ auto: v, x: 0, y: 0 })} tip="Keeps the switch in the middle of the shape, or the nearest spot to the middle where it fits." />
         {!m.auto && (
           <>
             <Slider label="Shift left / right" unit="mm" min={-30} max={30} step={0.1} value={m.x} onChange={(v) => up({ x: v })} />

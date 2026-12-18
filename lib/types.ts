@@ -89,7 +89,7 @@ export const DEFAULT_DESIGN: Design = {
     texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, band: false, bandHeight: 3, skirt: false,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
   },
-  colors: { shell: "#fdfcf8", lid: "#ef4444", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#ef4444", plate: "auto" },
+  colors: { shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto" },
   relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0 },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
