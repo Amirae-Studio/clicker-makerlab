@@ -102,8 +102,23 @@ class Mesh {
     }
   }
   geometry() {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    const map = new Map<string, number>();
+    for (let i = 0; i < this.pos.length; i += 3) {
+      const x = this.pos[i], y = this.pos[i + 1], z = this.pos[i + 2];
+      const key = `${Math.round(x * 1e4)},${Math.round(y * 1e4)},${Math.round(z * 1e4)}`;
+      let vi = map.get(key);
+      if (vi === undefined) {
+        vi = pos.length / 3;
+        map.set(key, vi);
+        pos.push(x, y, z);
+      }
+      idx.push(vi);
+    }
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setIndex(idx);
     g.computeVertexNormals();
     return g;
   }
