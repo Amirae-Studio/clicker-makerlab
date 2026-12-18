@@ -35,14 +35,14 @@ export function texture(kind: Texture, u: number, v: number, twist: number, tile
     case "custom": return tile ? tile(fr(u), fr(v)) : 0;
     case "smooth": return 0;
     case "fluted": return Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * u), 0.7);
-    case "scallop": { const t = 2 * fr(u) - 1; return Math.sqrt(Math.max(0, 1 - t * t)); }
+    case "scallop": { const t = Math.abs(2 * fr(u) - 1); return Math.sqrt(Math.max(0, 1 - t * t)) * sstep(1, 0.82, t); }
     case "swirl": return Math.pow(0.5 + 0.5 * Math.cos(2 * Math.PI * (u + twist * v)), 0.7);
     case "rings": return 0.5 + 0.5 * Math.cos(2 * Math.PI * v);
     case "knurl": { const a = fr(u + v), b = fr(u - v); return 1 - 2 * Math.max(Math.abs(a - 0.5), Math.abs(b - 0.5)); }
     case "bubbles": {
       const row = Math.floor(v), du = fr(u + (row % 2) * 0.5) - 0.5, dv = fr(v) - 0.5;
       const d = Math.hypot(du, dv * 0.866) / 0.36;
-      return Math.sqrt(Math.max(0, 1 - d * d));
+      return d >= 1 ? 0 : Math.sqrt(1 - d * d) * sstep(1, 0.82, d);
     }
     case "bricks": {
       const row = Math.floor(v), du = fr(u + (row % 2) * 0.5), dv = fr(v);
@@ -121,7 +121,9 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const inner0 = mainContour(offset([main], -o.wall));
   if (!inner0) return null;
 
-  const ring = resample(main, 0.45, 1100);
+  const textured = o.texture !== "smooth" && o.depth > 0;
+  const aroundStep = textured ? Math.max(0.22, Math.min(0.45, o.period / 14)) : 0.45;
+  const ring = resample(main, aroundStep, textured ? 1400 : 1100);
   const N = ring.length;
   // arc length + outward normals (ring is CCW, so outward is to the right)
   const s: number[] = [0], nrm: [number, number][] = [];
@@ -144,7 +146,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
   const varies = (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
-  const dz = varies ? Math.min(custom ? 0.3 : 0.4, H / 30) : H / 2;
+  const dz = varies ? Math.max(0.2, Math.min(custom ? 0.25 : 0.35, o.period / 12, H / 30)) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = r > 0.2 ? 10 : 6;
   for (let k = 1; k < bevelSteps; k++) {
