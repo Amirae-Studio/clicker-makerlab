@@ -214,29 +214,59 @@ export function buildModel(inp: BuildInput): Model {
   const foot = (m: [number, number]) => roundRect(m[0], m[1], sockW * sock, sockW * sock, dome ? 2.4 : 0.8);
   // with the inner wall on, the socket must also stay inside the wall, so the wall can run full height all round
   const room = d.fit.guide && !d.shell.skirt ? d.fit.skirtGap + d.fit.guideWall + 0.8 : 0;
-  const fits = (cav: Paths, m: [number, number]) => cav.length > 0 && area(subtract(foot(m), offset(cav, 0.05 - room))) <= 0.4;
-  const place0 = (cav: Paths): [number, number] => {
-    const c: [number, number] = cav.length ? deepestPoint(cav) : [ob.cx, ob.cy];
-    return d.mech.auto ? c : [c[0] + d.mech.x, c[1] + d.mech.y];
+  // the room the socket may use: the cavity, shrunk by the inner wall when it is on
+  const zoneOf = (cav: Paths) => (cav.length ? offset(cav, 0.05 - room) : []);
+  const fitsZone = (zone: Paths, m: [number, number]) => zone.length > 0 && area(subtract(foot(m), zone)) <= 0.4;
+  const fits = (cav: Paths, m: [number, number]) => fitsZone(zoneOf(cav), m);
+  /** The spot nearest to `c` where the socket fits (rings around c, closest first), or null. */
+  const nearestFit = (cav: Paths, c: [number, number]): [number, number] | null => {
+    const zone = zoneOf(cav);
+    if (fitsZone(zone, c)) return c;
+    if (!cav.length || !fitsZone(zone, deepestPoint(cav))) return null; // no room anywhere: don't search
+    const b = bounds(cav)!, R = Math.max(b.w, b.h);
+    for (let r = 0.75; r <= R; r += 0.75) {
+      const n = Math.max(8, Math.min(48, Math.round((2 * Math.PI * r) / 1.5)));
+      let best: [number, number] | null = null;
+      for (let i = 0; i < n && !best; i++) {
+        const t = (i / n) * Math.PI * 2;
+        const m: [number, number] = [c[0] + Math.cos(t) * r, c[1] + Math.sin(t) * r];
+        if (fitsZone(zone, m)) best = m;
+      }
+      if (best) return best;
+    }
+    return deepestPoint(cav);
   };
-  let mech = place0(cavity);
+  /** Middle of a shape: the centre of its area (steady with ears, whiskers, tails). */
+  const middle = (o: Paths): [number, number] => {
+    const m = mainContour(o);
+    if (!m) return [ob.cx, ob.cy];
+    const p = toPts(m);
+    let A = 0, X = 0, Y = 0;
+    for (let i = 0; i < p.length; i++) {
+      const [x0, y0] = p[i], [x1, y1] = p[(i + 1) % p.length], k = x0 * y1 - x1 * y0;
+      A += k; X += (x0 + x1) * k; Y += (y0 + y1) * k;
+    }
+    return Math.abs(A) < 1e-6 ? [ob.cx, ob.cy] : [X / (3 * A), Y / (3 * A)];
+  };
+
+  // the switch goes in the middle of the shape; if it doesn't fit right there, the nearest spot
+  // to the middle that fits. The shape itself is never changed for it, only grown as a last resort.
+  const mid0 = middle(outline);
+  const target: [number, number] = d.mech.auto ? mid0 : [mid0[0] + d.mech.x, mid0[1] + d.mech.y];
+  let mech: [number, number] = d.mech.auto ? nearestFit(cavity, target) ?? target : target;
   let grown = 1;
   if (!fits(cavity, mech) && d.fit.autoGrow) {
-    // 1) a hand-placed switch slides back towards the roomiest spot
-    if (!d.mech.auto && cavity.length) {
-      const c = deepestPoint(cavity);
-      for (let t = 0.1; t <= 1.001; t += 0.1) {
-        const m: [number, number] = [mech[0] + (c[0] - mech[0]) * t, mech[1] + (c[1] - mech[1]) * t];
-        if (fits(cavity, m)) { mech = m; notes.push("The switch was nudged back inside the shell."); break; }
-      }
+    // 1) a hand-placed switch that doesn't fit moves to the nearest spot that does
+    if (!d.mech.auto) {
+      const m = nearestFit(cavity, target);
+      if (m) { mech = m; notes.push("The switch was moved to the nearest spot where it fits."); }
     }
-    // 2) still too tight: grow the whole shape
+    // 2) no room anywhere: grow the whole shape around its middle, then place nearest the middle again
     if (!fits(cavity, mech)) {
-      const cx = ob.cx, cy = ob.cy;
+      const [cx, cy] = mid0;
       const at = (k: number) => {
         const o = scaleAbout(outline, k, cx, cy), cav = solid(offset(o, -wall));
-        const c: [number, number] = cav.length ? deepestPoint(cav) : [cx, cy];
-        return { o, cav, m: c };
+        return { o, cav, m: nearestFit(cav, [cx + (target[0] - cx) * k, cy + (target[1] - cy) * k]) };
       };
       let lo = 1, hi = 1, hit = null as ReturnType<typeof at> | null;
       for (let i = 0; i < 16 && !hit; i++) { lo = hi; hi *= 1.08; const r = at(hi); if (fits(r.cav, r.m)) hit = r; }
@@ -252,7 +282,7 @@ export function buildModel(inp: BuildInput): Model {
       } else if (hit) {
         for (let i = 0; i < 4; i++) { const mid = (lo + hi) / 2, r = at(mid); if (fits(r.cav, r.m)) { hi = mid; hit = r; } else lo = mid; }
         grown = hi;
-        outline = hit.o; cavity = hit.cav; mech = hit.m; ob = bounds(outline)!;
+        outline = hit.o; cavity = hit.cav; mech = hit.m!; ob = bounds(outline)!;
         if (artGeo) artGeo = {
           silhouette: scaleAbout(artGeo.silhouette, grown, cx, cy),
           regions: artGeo.regions.map((r) => ({ ...r, paths: scaleAbout(r.paths, grown, cx, cy) })),
