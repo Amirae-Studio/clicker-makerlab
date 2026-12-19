@@ -127,7 +127,7 @@ export default function Studio() {
   const doExport = async () => {
     if (!model) return;
     setExporting(true);
-    try { download(await export3mf(model.parts, bed.w, bed.d, name), `${name || "clicker"}.3mf`); setToast("3MF ready. In Bambu Studio use File → Open Project (not Import), so the colours come with it."); }
+    try { download(await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji), `${name || "clicker"}.3mf`); setToast("3MF ready. In Bambu Studio use File → Open Project (not Import), so the colours come with it."); }
     finally { setExporting(false); }
   };
   const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
@@ -158,7 +158,7 @@ export default function Studio() {
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
-      case "project": return <ProjectPanel {...props} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts), `${name}-stl.zip`)} />;
+      case "project": return <ProjectPanel {...props} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)} />;
       default: return null;
     }
   })();

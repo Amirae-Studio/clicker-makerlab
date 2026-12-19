@@ -113,15 +113,23 @@ export async function retrace(a: Artwork, change: Partial<Pick<Artwork, "preset"
 }
 
 
-/** Render an emoji / text / svg into a PNG data URL for tracing. */
-export async function emojiToPng(emoji: string): Promise<string> {
-  const c = document.createElement("canvas");
-  c.width = c.height = 640;
-  const ctx = c.getContext("2d")!;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `480px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
-  ctx.fillText(emoji, 320, 350);
-  return c.toDataURL("image/png");
+/** Use the same local artwork as the picker. Sharp edges avoid tracing blended
+ * pixels as extra filament colours. Padding keeps edge-to-edge fills intact. */
+export function twemojiUrl(hexcode: string) {
+  const id = hexcode.toLowerCase().replace(/^0+/, "").replaceAll("-fe0f", "");
+  return `/twemoji/${id}.svg`;
+}
+
+export async function makeTwemoji(hexcode: string, label: string, progress?: (stage: string, pct: number) => void) {
+  const response = await fetch(twemojiUrl(hexcode));
+  if (!response.ok) throw new Error("Couldn’t load this emoji. Please try again.");
+  const svg = await response.text();
+  const crisp = svg.replace("<svg ", '<svg width="960" height="960" shape-rendering="crispEdges" ');
+  const png = await svgToPng(crisp, 20);
+  // The tracer keeps exact flat colours up to this limit, including implicit
+  // black fills and any colours produced by overlapping translucent paths.
+  const art = await makeArtwork(png, `Twemoji · ${label}`, "emoji", "logo", 8, progress);
+  return { ...art, twemoji: hexcode };
 }
 
 export async function wordToPng(text: string, family: string, color: string, outline: string): Promise<string> {
@@ -143,16 +151,17 @@ export async function wordToPng(text: string, family: string, color: string, out
   return c.toDataURL("image/png");
 }
 
-export async function svgToPng(svgText: string): Promise<string> {
+export async function svgToPng(svgText: string, padding = 0): Promise<string> {
   const url = URL.createObjectURL(new Blob([svgText], { type: "image/svg+xml" }));
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const k = 1000 / Math.max(img.naturalWidth || 500, img.naturalHeight || 500);
+    const k = (1000 - 2 * padding) / Math.max(img.naturalWidth || 500, img.naturalHeight || 500);
     const c = document.createElement("canvas");
-    c.width = Math.round((img.naturalWidth || 500) * k); c.height = Math.round((img.naturalHeight || 500) * k);
-    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    const w = Math.round((img.naturalWidth || 500) * k), h = Math.round((img.naturalHeight || 500) * k);
+    c.width = w + 2 * padding; c.height = h + 2 * padding;
+    c.getContext("2d")!.drawImage(img, padding, padding, w, h);
     return c.toDataURL("image/png");
   } finally { URL.revokeObjectURL(url); }
 }

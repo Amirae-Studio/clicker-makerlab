@@ -60,6 +60,9 @@ importers:
       '@types/three':
         specifier: ^0.187.0
         version: 0.187.0
+      emojibase-data:
+        specifier: ^17.0.0
+        version: 17.0.0(emojibase@18.0.0)
       eslint:
         specifier: ^10
         version: 10.17.0(jiti@2.7.0)
@@ -69,6 +72,9 @@ importers:
       tailwindcss:
         specifier: 4.3.3
         version: 4.3.3
+      twemoji-svg:
+        specifier: 17.0.2
+        version: 17.0.2
       typescript:
         specifier: ^5
         version: 5.9.3
@@ -1109,6 +1115,15 @@ packages:
 
   emoji-regex@9.2.2:
     resolution: {integrity: sha512-L18DaJsXSUk2+42pv8mLs5jJT2hqFkFE4j21wOmgbUqsZ2hL72NsUU785g9RXgo3s0ZNgVl42TiHp3ZtOv/Vyg==}
+
+  emojibase-data@17.0.0:
+    resolution: {integrity: sha512-Yvgb5AWoHViHV/gq1qr5ZAarcBip+B27/ZLRsUJkbgAEaLlZ/fof9g882LTpmEpyhBNEC0m2SEmItljHsTygjA==}
+    peerDependencies:
+      emojibase: '*'
+
+  emojibase@18.0.0:
+    resolution: {integrity: sha512-5PG+EEt5zQ9qvqdHZw61+T9iz96g+r621QS/w8jEzPg+3mjzAdjl8LPLc+e9ABv/yboNfMwEair7aK9qKnwAbQ==}
+    engines: {node: '>=20.0.0'}
 
   enhanced-resolve@5.27.2:
     resolution: {integrity: sha512-Cpp3nuaI7ZdgEsvVP6zzk08uxrfGTSUnDwijv6PZfe8qHjcUYv5X9bJF71WTt5HwOeaeVandf9zACK4jcWroNw==}
@@ -2170,6 +2185,9 @@ packages:
 
   tunnel-rat@0.1.2:
     resolution: {integrity: sha512-lR5VHmkPhzdhrM092lI2nACsLO4QubF0/yoOhzX7c+wIpbN1GjHNzCc91QlpxBi+cnx8vVJ+Ur6vL5cEoQPFpQ==}
+
+  twemoji-svg@17.0.2:
+    resolution: {integrity: sha512-EzSt3MdD4eQgEieB7XcqeNDOVkRxNl4bAoZv3CiAA2oWn/z7MqVxGkQLedEZ82KplcoYRTYbXoUT4WQxLqN6xQ==}
 
   type-check@0.4.0:
     resolution: {integrity: sha512-XleUoc9uwGXqjWwXaUTZAmzMcFZ5858QA2vvx1Ur5xIcixXIP+8LnFDgRplU30us6teqdlskFfu+ae4K79Ooew==}
@@ -3312,6 +3330,12 @@ snapshots:
   electron-to-chromium@1.5.507: {}
 
   emoji-regex@9.2.2: {}
+
+  emojibase-data@17.0.0(emojibase@18.0.0):
+    dependencies:
+      emojibase: 18.0.0
+
+  emojibase@18.0.0: {}
 
   enhanced-resolve@5.27.2:
     dependencies:
@@ -4589,6 +4613,8 @@ snapshots:
       - '@types/react'
       - immer
       - react
+
+  twemoji-svg@17.0.2: {}
 
   type-check@0.4.0:
     dependencies:

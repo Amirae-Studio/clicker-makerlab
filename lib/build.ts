@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Font } from "opentype.js";
 import {
-  type Paths, area, bar, bounds, circle, connect, deepestPoint, extrude, fromSvgPath, inside, intersect,
+  type Paths, area, bar, bounds, circle, connect, deepestPoint, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
   mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
   translate, union, toPts, islands, sliceMesh,
 } from "./geom";
@@ -80,6 +80,13 @@ export function mmToArt(m: number[], X: number, Y: number): [number, number] {
   return [a / m[2] + m[0], -(b / m[2] + m[1])];
 }
 
+// A guided lid sits inside the wall. Leave the requested border on the lid
+// itself, so small Twemoji details at the silhouette aren't clipped away.
+function tracedBorder(art: Artwork | null, d: Design) {
+  const inset = art?.twemoji && d.fit.guide && !d.shell.skirt ? d.shell.wall + d.fit.skirtGap : 0;
+  return d.shape.border + inset;
+}
+
 /** Place the traced layers in mm and split them into non-overlapping colour regions. */
 export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
   if (!art || !art.layers.length) return null;
@@ -89,7 +96,7 @@ export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
   if (!b) return null;
   const s = d.shape;
   const traced = s.id === "traced";
-  const box = traced ? Math.max(4, s.size - 2 * s.border) : s.size * 0.68 * s.artScale;
+  const box = traced ? Math.max(4, s.size - 2 * tracedBorder(art, d)) : s.size * 0.68 * s.artScale;
   const k = box / Math.max(b.w, b.h);
   const r = (s.artRot * Math.PI) / 180, cs = Math.cos(r), sn = Math.sin(r);
   const ox = traced ? 0 : s.artX, oy = traced ? 0 : s.artY;
@@ -184,8 +191,9 @@ export function buildModel(inp: BuildInput): Model {
   if (d.shape.lock && lockedOutline) outline = lockedOutline;
   else if (d.shape.id === "traced") {
     if (artGeo) {
-      let o = offset(artGeo.silhouette, d.shape.border);
-      o = connect(o, Math.max(3, d.shape.border * 1.6));
+      const border = tracedBorder(art, d);
+      let o = offset(artGeo.silhouette, border);
+      o = connect(o, Math.max(3, border * 1.6));
       o = smoothPaths(solid(o), 0.5, Math.round(d.shape.smooth * 3));
       o = tidy(o, 1.2);
       outline = solid(o);
@@ -232,7 +240,16 @@ export function buildModel(inp: BuildInput): Model {
       };
       let lo = 1, hi = 1, hit = null as ReturnType<typeof at> | null;
       for (let i = 0; i < 16 && !hit; i++) { lo = hi; hi *= 1.08; const r = at(hi); if (fits(r.cav, r.m)) hit = r; }
-      if (hit) {
+      // Thin symbols can otherwise turn into very long clickers or fail to
+      // fit at all. Support the socket locally when scaling would exceed 60%.
+      if (art?.twemoji && d.shape.id === "traced" && !d.shape.lock && (!hit || hi > 1.6)) {
+        mech = [cx, cy];
+        const support = offset(foot(mech), wall + room + 0.5);
+        outline = solid(connect(union(outline, support), 2 * (wall + room + 1)));
+        cavity = solid(offset(outline, -wall));
+        ob = bounds(outline)!;
+        notes.push("Added a wider centre so the switch fits under this emoji.");
+      } else if (hit) {
         for (let i = 0; i < 4; i++) { const mid = (lo + hi) / 2, r = at(mid); if (fits(r.cav, r.m)) { hi = mid; hit = r; } else lo = mid; }
         grown = hi;
         outline = hit.o; cavity = hit.cav; mech = hit.m; ob = bounds(outline)!;
@@ -326,7 +343,7 @@ export function buildModel(inp: BuildInput): Model {
     // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
     const extra = r.h - (flush ? inlayD + 0.02 : 0);
     const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
-    const g = extrude(r.paths, r.h, r.z, bev);
+    const g = extrudeArtwork(r.paths, r.h, r.z, bev);
     if (g) parts.push({ key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`, geo: g, color: r.color, stage: "lid", print: true });
   }
   for (const t of lidTexts) {
@@ -359,8 +376,11 @@ export function buildModel(inp: BuildInput): Model {
     const ring = subtract(outer, offset(outer, -d.fit.guideWall));
     // where the wall passes over the switch socket it stays whole but ends higher, so a full
     // press never reaches the socket: no gaps in the wall
-    const overSock = intersect(ring, offset(foot(mech), 0.8));
-    const free = subtract(ring, overSock);
+    // Use the same cutter on both halves. Re-cutting with the rounded result
+    // can leave tiny slivers where the guide runs alongside the socket.
+    const clearance = offset(foot(mech), 0.8);
+    const overSock = intersect(ring, clearance);
+    const free = subtract(ring, clearance);
     const gh = d.fit.travel + d.fit.guideDepth;
     const g = area(free) > 0.5 ? extrude(free, gh + 0.05, lidZ - gh, 0) : null;
     if (g) joinToLid.push(g);

@@ -7,6 +7,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const hex6 = (c: string) => c.replace("#", "").slice(0, 6).padEnd(6, "0").toUpperCase();
 const IDENT = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
 const BBS = "01.10.00.00";
+const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributors (https://github.com/jdecked/twemoji), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).";
 
 interface Group { name: string; parts: Part[]; flip?: boolean }
 
@@ -65,7 +66,7 @@ const uuid = (n: number, k: number) => `${k.toString(16).padStart(8, "0")}-61cb-
  * their filament in model_settings.config), so every coloured part opens on its own filament
  * in Bambu Studio / OrcaSlicer. Plain 3MF viewers get the colours from the base materials.
  */
-export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string): Promise<Blob> {
+export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string, twemoji = false): Promise<Blob> {
   const groups = printGroups(parts);
   const cols = [...new Set(groups.flatMap((g) => g.parts.map((p) => p.color.toLowerCase())))];
   const zip = new JSZip();
@@ -100,6 +101,7 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
   }
   const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" ${NS} requiredextensions="p">`
     + `<metadata name="Application">BambuStudio-${BBS}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">${esc(title)}</metadata>`
+    + (twemoji ? `<metadata name="Description">${esc(TWEMOJI_CREDIT)}</metadata>` : "")
     + `<resources>${mats}${objs.join("")}</resources><build p:UUID="${uuid(1, 5)}">${items.join("")}</build></model>`;
   const n = cols.length, fill = (v: string) => Array(n).fill(v);
   // Bambu Studio takes the filament colours from here when the file is opened as a project
@@ -122,8 +124,9 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
 }
 
 /** One binary STL per print group, zipped. */
-export async function exportStlZip(parts: Part[]): Promise<Blob> {
+export async function exportStlZip(parts: Part[], twemoji = false): Promise<Blob> {
   const zip = new JSZip();
+  if (twemoji) zip.file("Twemoji.txt", TWEMOJI_CREDIT);
   for (const g of printGroups(parts)) {
     const tris: number[] = [];
     let minZ = Infinity;

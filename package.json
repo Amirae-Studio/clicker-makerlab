@@ -28,9 +28,11 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
+    "emojibase-data": "^17.0.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
     "tailwindcss": "4.3.3",
+    "twemoji-svg": "17.0.2",
     "typescript": "^5"
   }
 }

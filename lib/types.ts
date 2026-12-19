@@ -29,6 +29,7 @@ export interface PieceEdit { idx: number; x: number; y: number; color?: string; 
 export interface Artwork {
   name: string;
   source: "photo" | "vector" | "emoji" | "wordart" | "sticker";
+  twemoji?: string;       // Unicode hex sequence, absent for older font-rendered emoji
   src: string;            // data URL of the raster that was traced
   width: number; height: number;
   preset: TracePreset;

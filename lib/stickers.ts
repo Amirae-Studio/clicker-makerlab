@@ -25,5 +25,3 @@ export const STICKERS: { id: string; label: string; svg: string }[] = [
     svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 180"><path d="M100 168 C40 128 6 96 6 56 C6 26 30 8 56 8 C76 8 92 20 100 36 C108 20 124 8 144 8 C170 8 194 26 194 56 C194 96 160 128 100 168z" fill="#ef5350"/><path d="M44 40 q-14 10-12 30" stroke="#ffcdd2" stroke-width="10" fill="none" stroke-linecap="round"/><circle cx="76" cy="82" r="9" fill="#3b1f1f"/><circle cx="124" cy="82" r="9" fill="#3b1f1f"/><path d="M88 104 q12 12 24 0" stroke="#3b1f1f" stroke-width="5" fill="none" stroke-linecap="round"/></svg>`,
   },
 ];
-
-export const EMOJIS = ["☕", "🧋", "🍵", "🐱", "🐶", "🐻", "🐰", "🦊", "🐸", "🐼", "🌸", "🌈", "⭐", "🍓", "🍩", "🍕", "🎮", "💖", "🔥", "🍀", "🦄", "👾", "🎄", "🎃"];
