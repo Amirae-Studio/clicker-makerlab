@@ -84,6 +84,9 @@ const reps0 = (L: number, period: number) => Math.max(3, Math.round(L / Math.max
 
 class Mesh {
   pos: number[] = [];
+  // The outer wall is emitted first. Leave the remaining faces (caps, inner
+  // wall, engravings) with their own hard-edged face normals.
+  outerNormals: number[] = [];
   tri(a: V3, b: V3, c: V3) { this.pos.push(...a, ...b, ...c); }
   quad(a: V3, b: V3, c: V3, d: V3, flip = false) {
     if (flip) { this.tri(a, c, b); this.tri(a, d, c); } else { this.tri(a, b, c); this.tri(a, c, d); }
@@ -105,6 +108,7 @@ class Mesh {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(this.pos, 3));
     g.computeVertexNormals();
+    g.attributes.normal.array.set(this.outerNormals);
     return g;
   }
 }
@@ -132,7 +136,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     const tx = q[0] - p[0], ty = q[1] - p[1], l = Math.hypot(tx, ty) || 1;
     nrm.push([ty / l, -tx / l]);
   }
-  const H = o.height;
+  const H = snap(o.height); // Match the rounded ring heights to avoid a duplicate top row.
   const reps = reps0(L, o.period);
   const custom = o.texture === "custom" && o.tile;
   const upReps = custom
@@ -146,8 +150,8 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const varies = (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
   const dz = varies ? Math.min(custom ? 0.3 : 0.4, H / 30) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
-  const bevelSteps = 6;
-  for (let k = 1; k < bevelSteps; k++) {
+  const bevelSteps = 12;
+  for (let k = 1; k <= bevelSteps; k++) {
     const t = r * (1 - Math.cos((k / bevelSteps) * Math.PI / 2));
     zs.add(snap(t)); zs.add(snap(H - t));
   }
@@ -170,6 +174,11 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     d -= inset(z);
     return [snap(x + nx * d), snap(y + ny * d), z];
   };
+  const outerNormal = (i: number, z: number): V3 => {
+    const nz = r > 0 ? Math.sign(z - H / 2) * Math.max(0, 1 - Math.min(z, H - z) / r) : 0;
+    const radial = Math.sqrt(Math.max(0, 1 - nz * nz));
+    return [nrm[i][0] * radial, nrm[i][1] * radial, nz];
+  };
 
   const innerRing = resample(inner0, 0.6, 900);
   const recess = o.recess && o.recess.length ? o.recess : null;
@@ -183,6 +192,11 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
       for (let i = 0; i < N; i++) {
         const j = (i + 1) % N;
         m.quad(rows[k][i], rows[k][j], rows[k + 1][j], rows[k + 1][i]);
+        if (o.texture === "smooth" && !o.relief) {
+          const a = outerNormal(i, levels[k]), b = outerNormal(j, levels[k]);
+          const c = outerNormal(j, levels[k + 1]), d = outerNormal(i, levels[k + 1]);
+          m.outerNormals.push(...a, ...b, ...c, ...a, ...c, ...d);
+        }
       }
     const ring2 = (row: V3[]) => row.map((p) => [p[0], p[1]] as [number, number]);
     const fl = Math.max(z0, Math.min(o.floor, z1));

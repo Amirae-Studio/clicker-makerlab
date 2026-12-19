@@ -1,12 +1,17 @@
 "use client";
+import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
 import { Image as ImageIcon, PenTool, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw } from "lucide-react";
 import { TRACE_PRESETS, type Artwork, type TracePreset } from "@/lib/types";
-import { colorOf, emojiToPng, fileToDataUrl, makeArtwork, retrace, rgbHex, svgToPng, wordToPng } from "@/lib/vectorize";
-import { STICKERS, EMOJIS } from "@/lib/stickers";
+import { colorOf, makeTwemoji, fileToDataUrl, makeArtwork, retrace, rgbHex, svgToPng, wordToPng } from "@/lib/vectorize";
+import { STICKERS } from "@/lib/stickers";
 import { loadFont } from "@/lib/fonts";
 import { Btn, ColorPick, Section, Segmented, Slider, Toggle, cx, Note } from "./ui";
 import FontPicker from "./FontPicker";
+
+const EmojiPicker = dynamic(() => import("./EmojiPicker"), {
+  loading: () => <p className="py-6 text-center text-xs text-muted">Loading emoji…</p>,
+});
 
 type Src = "photo" | "vector" | "emoji" | "word" | "sticker";
 const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
@@ -88,12 +93,12 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
             </div>
           )}
           {src === "emoji" && (
-            <div className="grid grid-cols-6 gap-1.5">
-              {EMOJIS.map((em) => (
-                <button key={em} type="button" onClick={() => run(async () => makeArtwork(await emojiToPng(em), `emoji ${em}`, "emoji", "cartoon", 4, progress))}
-                  className="aspect-square rounded-xl bg-sunk text-2xl transition hover:scale-110 hover:bg-line">{em}</button>
-              ))}
-            </div>
+            <EmojiPicker busy={!!busy} selected={art?.twemoji}
+              onPick={(hexcode, label) => {
+                setNColors(null);
+                setMergeFrom(null);
+                run(() => makeTwemoji(hexcode, label, progress));
+              }} />
           )}
           {src === "word" && (
             <div className="space-y-3">
@@ -133,7 +138,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
 
         {art && (
           <>
-            <Section title="Colour analysis" hint={`${kept.length} colours found by image-to-svg`}>
+            <Section title="Colour analysis" hint={`${kept.length} ${kept.length === 1 ? "colour" : "colours"} found by image-to-svg`}>
               <div className="flex flex-wrap gap-1.5">
                 {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
                   <button key={p} type="button" onClick={() => re({ preset: p })}
@@ -152,7 +157,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
                 </div>
               )}
               <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
-              <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })} tip="Drops the colour that fills the picture's border" />
+              {!art.twemoji && <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })} tip="Drops the colour that fills the picture's border" />}
             </Section>
             <Section title="Colours" hint="Recolour, hide, merge or raise each colour.">
               {mergeFrom !== null && <Note tone="fun">Pick the colour to merge <b>{colorOf(art, mergeFrom)}</b> into… <button className="underline" onClick={() => setMergeFrom(null)}>cancel</button></Note>}
@@ -191,7 +196,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
             </Section>
           </>
         )}
-        {!art && !busy && <div className="px-5 pb-6"><Segmented size="sm" value="x" onChange={() => {}} options={[{ id: "x", label: "Tip: transparent PNGs trace best" }]} /></div>}
+        {!art && !busy && src !== "emoji" && <div className="px-5 pb-6"><Segmented size="sm" value="x" onChange={() => {}} options={[{ id: "x", label: "Tip: transparent PNGs trace best" }]} /></div>}
       </div>
     </div>
   );
