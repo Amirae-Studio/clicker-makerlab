@@ -1,5 +1,8 @@
 "use client";
-import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts } from "./types";
+import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts, type Tracer } from "./types";
+import { vectorizePixels, vtracerOptions } from "./vtracer";
+
+type Progress = (stage: string, pct: number) => void;
 
 interface Result {
   quantId: number; width: number; height: number; palette: Swatch[]; borderLabel: number;
@@ -27,7 +30,7 @@ function getWorker() {
 export { rgbHex, colorOf } from "./colors";
 
 /** Draw any image source into a size-limited canvas. */
-export async function rasterize(src: string, maxSize: number): Promise<{ data: ImageData; url: string; transparentEdge: number }> {
+export async function rasterize(src: string, maxSize: number): Promise<{ data: ImageData; transparentEdge: number }> {
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = src;
@@ -44,7 +47,7 @@ export async function rasterize(src: string, maxSize: number): Promise<{ data: I
   const at = (x: number, y: number) => data.data[(y * w + x) * 4 + 3];
   for (let x = 0; x < w; x++) { tot += 2; if (at(x, 0) < 128) clear++; if (at(x, h - 1) < 128) clear++; }
   for (let y = 0; y < h; y++) { tot += 2; if (at(0, y) < 128) clear++; if (at(w - 1, y) < 128) clear++; }
-  return { data, url: c.toDataURL("image/png"), transparentEdge: clear / tot };
+  return { data, transparentEdge: clear / tot };
 }
 
 export function optsFor(preset: TracePreset, colors: number, smoothing: number): TraceOpts {
@@ -56,12 +59,13 @@ export function optsFor(preset: TracePreset, colors: number, smoothing: number):
 export async function trace(
   src: string, preset: TracePreset, colors: number, smoothing: number, mapping: number[] | null, quantId: number,
   progress?: (stage: string, pct: number) => void,
-): Promise<Result & { transparentEdge: number }> {
+): Promise<Result & { transparentEdge: number; reloaded: boolean }> {
   const w = getWorker();
   const max = TRACE_PRESETS[preset].o.maxSize;
-  const key = `${src.length}:${src.slice(-64)}:${max}`;
+  const key = `${max}:${src}`;
+  const reloaded = key !== loadedKey;
   let transparentEdge = 0;
-  if (key !== loadedKey) {
+  if (reloaded) {
     const r = await rasterize(src, max);
     transparentEdge = r.transparentEdge;
     const buf = r.data.data.slice().buffer;
@@ -74,47 +78,93 @@ export async function trace(
     waiting.set(jobId, { ok, bad, progress });
     w.postMessage({ type: "process", jobId, opts: optsFor(preset, colors, smoothing), mapping, quantId });
   });
-  return { ...res, transparentEdge };
+  return { ...res, transparentEdge, reloaded };
 }
 
-/** Fresh artwork from an image (data URL). Drops the background automatically. */
+function initialMapping(palette: Swatch[], borderLabel: number, dropBg: boolean) {
+  return palette.map((_, i) => dropBg && i === borderLabel ? -1 : i);
+}
+
+/** Always start from the same source image and resolution for both tracers. */
 export async function makeArtwork(
   src: string, name: string, source: Artwork["source"], preset: TracePreset = "cartoon", colors = 10,
-  progress?: (stage: string, pct: number) => void,
+  progress?: Progress, engine: Tracer = "custom", smoothing = 1, removeBackground?: boolean,
 ): Promise<Artwork> {
-  loadedKey = "";
-  const first = await trace(src, preset, colors, 1, null, -1, progress);
-  const dropBg = first.transparentEdge < 0.5 && first.borderLabel >= 0;
-  const mapping = first.palette.map((_, i) => (dropBg && i === first.borderLabel ? -1 : i));
-  const res = dropBg ? await trace(src, preset, colors, 1, mapping, first.quantId, progress) : first;
+  let first: Result & { transparentEdge: number };
+  if (engine === "vtracer") {
+    progress?.("Tracing with VTracer", 0.15);
+    const { data, transparentEdge } = await rasterize(src, TRACE_PRESETS[preset].o.maxSize);
+    const svg = await vectorizePixels(data, vtracerOptions(preset, optsFor(preset, colors, smoothing)));
+    progress?.("Preparing colour regions", 0.82);
+    const { readSvg } = await import("./svg");
+    const shapes = readSvg(svg, true);
+    if (!shapes) throw new Error("Try fewer colours.");
+    first = { ...shapes, quantId: -1, transparentEdge };
+  } else {
+    loadedKey = "";
+    first = await trace(src, preset, colors, smoothing, null, -1, progress);
+  }
+  const dropBg = first.borderLabel >= 0 && first.palette.length > 1 && (removeBackground ?? first.transparentEdge < 0.5);
+  const mapping = initialMapping(first.palette, first.borderLabel, dropBg);
+  const res = dropBg && engine === "custom" ? await trace(src, preset, colors, smoothing, mapping, first.quantId, progress) : first;
   return {
-    name, source, src, width: res.width, height: res.height, preset, colors, smoothing: 1,
+    name, source, src, engine, width: res.width, height: res.height, preset, colors, smoothing,
     palette: res.palette, borderLabel: res.borderLabel, mapping, layers: res.layers,
     recolor: {}, lift: {}, pieces: [], quantId: res.quantId, dropBg,
   };
 }
 
-/** Re-trace after the user changed colours / merges / removals / settings. */
-export async function retrace(a: Artwork, change: Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "mapping" | "dropBg">>, progress?: (s: string, p: number) => void): Promise<Artwork> {
+type Change = Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "mapping" | "dropBg">> & { engine?: Tracer };
+
+export async function retrace(a: Artwork, change: Change, progress?: Progress): Promise<Artwork> {
   const next = { ...a, ...change };
-  const quantChanged = change.preset !== undefined && change.preset !== a.preset || change.colors !== undefined && change.colors !== a.colors;
-  let mapping = quantChanged ? null : next.mapping;
-  if (!quantChanged && change.dropBg !== undefined) {
-    mapping = next.mapping.map((t, i) => (i === a.borderLabel ? (change.dropBg ? -1 : i) : t));
+  if (change.dropBg !== undefined && a.borderLabel >= 0) {
+    next.mapping = a.mapping.map((t, i) => i === a.borderLabel ? (change.dropBg ? -1 : i) : t);
   }
-  let res = await trace(next.src, next.preset, next.colors, next.smoothing, mapping, quantChanged ? -1 : a.quantId, progress);
-  if (quantChanged || res.quantId !== a.quantId) {
-    // palette was recomputed: rebuild the mapping (background drop is kept)
-    mapping = res.palette.map((_, i) => (next.dropBg && i === res.borderLabel ? -1 : i));
-    res = await trace(next.src, next.preset, next.colors, next.smoothing, mapping, res.quantId, progress);
-    return { ...next, palette: res.palette, borderLabel: res.borderLabel, mapping: mapping!, layers: res.layers, quantId: res.quantId, recolor: {}, lift: {}, pieces: [] };
+  if (change.mapping && a.borderLabel >= 0) next.dropBg = change.mapping[a.borderLabel] === -1;
+  if (a.engine === "svg") return { ...next, engine: "svg" };
+  const engine = change.engine ?? a.engine ?? "custom";
+  const quantChanged = next.preset !== a.preset || next.colors !== a.colors;
+  if (engine !== (a.engine ?? "custom") || quantChanged || (engine === "vtracer" && next.smoothing !== a.smoothing)) {
+    const traced = await makeArtwork(a.src, a.name, a.source, next.preset, next.colors, progress, engine, next.smoothing, next.dropBg);
+    if (engine === "vtracer" && a.engine === engine && !quantChanged &&
+        traced.palette.length === a.palette.length && traced.palette.every((c, i) =>
+          c.r === a.palette[i].r && c.g === a.palette[i].g && c.b === a.palette[i].b)) {
+      return { ...next, layers: traced.layers, palette: traced.palette, borderLabel: traced.borderLabel };
+    }
+    return { ...a, ...traced };
   }
-  return { ...next, mapping: mapping!, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
+  if (engine === "vtracer") return next;
+  let res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, a.quantId, progress);
+  if (res.reloaded || res.quantId !== a.quantId) {
+    // A saved project or an undo may have restored a previous worker session.
+    res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, res.quantId, progress);
+  }
+  return { ...next, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
 }
 
+export async function makeSvg(text: string, name: string, source: "vector" | "emoji" | "sticker", progress?: Progress, engine: Tracer = "custom"): Promise<Artwork> {
+  progress?.("Reading SVG paths", 0.3);
+  const { readSvg } = await import("./svg");
+  const shapes = readSvg(text);
+  if (!shapes) {
+    const traced = await makeArtwork(await svgToPng(text), name, source, "logo", 4, progress, engine);
+    return { ...traced, svgFallback: true };
+  }
+  return {
+    ...shapes, engine: "svg", name, source, src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text),
+    preset: "logo", colors: shapes.palette.length, smoothing: 0, dropBg: false,
+    mapping: initialMapping(shapes.palette, shapes.borderLabel, false),
+    recolor: {}, lift: {}, pieces: [], quantId: -1,
+  };
+}
 
-/** Use the same local artwork as the picker. Sharp edges avoid tracing blended
- * pixels as extra filament colours. Padding keeps edge-to-edge fills intact. */
+export async function artworkFromFile(f: File, progress?: Progress, engine: Tracer = "custom") {
+  const name = f.name || "pasted";
+  if (f.type === "image/svg+xml" || /\.svg$/i.test(name)) return makeSvg(await f.text(), name, "vector", progress, engine);
+  return makeArtwork(await fileToDataUrl(f), name, "photo", "cartoon", 4, progress, engine);
+}
+
 export function twemojiUrl(hexcode: string) {
   const id = hexcode.toLowerCase().replace(/^0+/, "").replaceAll("-fe0f", "");
   return `/twemoji/${id}.svg`;
@@ -123,12 +173,7 @@ export function twemojiUrl(hexcode: string) {
 export async function makeTwemoji(hexcode: string, label: string, progress?: (stage: string, pct: number) => void) {
   const response = await fetch(twemojiUrl(hexcode));
   if (!response.ok) throw new Error("Couldn’t load this emoji. Please try again.");
-  const svg = await response.text();
-  const crisp = svg.replace("<svg ", '<svg width="960" height="960" shape-rendering="crispEdges" ');
-  const png = await svgToPng(crisp, 20);
-  // The tracer keeps exact flat colours up to this limit, including implicit
-  // black fills and any colours produced by overlapping translucent paths.
-  const art = await makeArtwork(png, `Twemoji · ${label}`, "emoji", "logo", 8, progress);
+  const art = await makeSvg(await response.text(), `Twemoji · ${label}`, "emoji", progress);
   return { ...art, twemoji: hexcode };
 }
 

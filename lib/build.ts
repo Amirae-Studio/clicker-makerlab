@@ -1,14 +1,14 @@
 import * as THREE from "three";
 import type { Font } from "opentype.js";
 import {
-  type Paths, area, bar, bounds, circle, connect, deepestPoint, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
+  type Paths, area, bar, bounds, circle, connect, deepestPoint, edgeDist, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
   mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
   translate, union, toPts, islands, sliceMesh,
 } from "./geom";
 import { buildShell, type TileSampler } from "./shell";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
-import { colorOf } from "./colors";
+import { colorOf, visibleLayers } from "./colors";
 import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
@@ -23,6 +23,8 @@ export interface Model {
   regions: Region[];   // artwork colours on the lid (2D preview uses these)
   texts: { id: string; paths: Paths; halo: Paths; color: string; haloColor: string; surface: TextItem["surface"] }[];
   mech: [number, number];
+  /** switch rotation in degrees (turned to fit narrow or diagonal shapes) */
+  mechAngle: number;
   socketFoot: Paths;
   charm: Paths;
   dims: { shellH: number; lidZ: number; lidT: number; top: number; w: number; d: number };
@@ -90,8 +92,10 @@ function tracedBorder(art: Artwork | null, d: Design) {
 /** Place the traced layers in mm and split them into non-overlapping colour regions. */
 export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
   if (!art || !art.layers.length) return null;
-  const px = art.layers.map((l) => ({ idx: l.idx, p: layerPx(l.d) }));
-  const sil0 = px[0].p;
+  const px = visibleLayers(art).map((l) => ({ idx: l.idx, p: layerPx(l.d) }));
+  if (!px.length) return null;
+  const cutout = art.engine === "svg" || art.engine === "vtracer";
+  const sil0 = cutout ? union(px.flatMap((l) => l.p)) : px[0].p;
   const b = bounds(sil0);
   if (!b) return null;
   const s = d.shape;
@@ -105,10 +109,14 @@ export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
     return [X * cs - Y * sn + ox, X * sn + Y * cs + oy];
   };
   const mm = px.map((l) => ({ idx: l.idx, p: transform(l.p, f) }));
-  const regions = mm.map((l, i) => ({ idx: l.idx, paths: i < mm.length - 1 ? subtract(l.p, mm[i + 1].p) : l.p }))
-    .map((r0) => ({ ...r0, paths: tidy(r0.paths, 0.12) }))
+  const regions = mm.map((l, i) => ({ idx: l.idx, paths: !cutout && i < mm.length - 1 ? subtract(l.p, mm[i + 1].p) : l.p }))
+    .map((r0) => {
+      const cleaned = tidy(r0.paths, 0.12);
+      // Rounding a concave corner must not expand it into a neighbouring fill.
+      return { ...r0, paths: cutout ? intersect(cleaned, r0.paths) : cleaned };
+    })
     .filter((r0) => area(r0.paths) > 0.05);
-  return { regions, silhouette: mm[0].p, map: [b.cx, b.cy, k, cs, sn, ox, oy, 1, 0, 0] };
+  return { regions, silhouette: cutout ? transform(sil0, f) : mm[0].p, map: [b.cx, b.cy, k, cs, sn, ox, oy, 1, 0, 0] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -128,12 +136,21 @@ function stemUp(g: THREE.BufferGeometry) {
   return f;
 }
 
-function place(g: THREE.BufferGeometry, x: number, y: number, z: number, sxy = 1) {
+function place(g: THREE.BufferGeometry, x: number, y: number, z: number, sxy = 1, deg = 0) {
   const c = g.clone();
   if (sxy !== 1) c.scale(sxy, sxy, 1);
+  if (deg) c.rotateZ((deg * Math.PI) / 180);
   c.translate(x, y, z);
   return c;
 }
+
+/** A w×w rounded square centred on m, turned by deg degrees. */
+function squareAt(m: [number, number], w: number, r: number, deg = 0): Paths {
+  return deg ? translate(rotate(roundRect(0, 0, w, w, r), deg), m[0], m[1]) : roundRect(m[0], m[1], w, w, r);
+}
+
+/** Switch angles to try, straight first. The socket is square, so ±45° covers every turn. */
+const SWITCH_ANGLES = [0, 7.5, -7.5, 15, -15, 22.5, -22.5, 30, -30, 37.5, -37.5, 45];
 
 /** Point where a ray from (cx,cy) at angle a leaves the area. */
 function edgeAlong(a: Paths, cx: number, cy: number, ang: number): [number, number] {
@@ -211,30 +228,43 @@ export function buildModel(inp: BuildInput): Model {
   const sock = d.fit.sockScale;
   const dome = d.mech.kind === "dome";
   const sockW = dome ? 24 : 15.7 + 2 * BASE2_WALL;
-  const foot = (m: [number, number]) => roundRect(m[0], m[1], sockW * sock, sockW * sock, dome ? 2.4 : 0.8);
+  const foot = (m: [number, number], deg = 0) => squareAt(m, sockW * sock, dome ? 2.4 : 0.8, deg);
+  const half = (sockW * sock) / 2;
   // with the inner wall on, the socket must also stay inside the wall, so the wall can run full height all round
   const room = d.fit.guide && !d.shell.skirt ? d.fit.skirtGap + d.fit.guideWall + 0.8 : 0;
   // the room the socket may use: the cavity, shrunk by the inner wall when it is on
   const zoneOf = (cav: Paths) => (cav.length ? offset(cav, 0.05 - room) : []);
-  const fitsZone = (zone: Paths, m: [number, number]) => zone.length > 0 && area(subtract(foot(m), zone)) <= 0.4;
-  const fits = (cav: Paths, m: [number, number]) => fitsZone(zoneOf(cav), m);
-  /** The spot nearest to `c` where the socket fits (rings around c, closest first), or null. */
-  const nearestFit = (cav: Paths, c: [number, number]): [number, number] | null => {
+  const fitsZone = (zone: Paths, m: [number, number], deg = 0) => zone.length > 0 && area(subtract(foot(m, deg), zone)) <= 0.4;
+  const fits = (cav: Paths, m: [number, number], deg = 0) => fitsZone(zoneOf(cav), m, deg);
+  /** The angle at which the socket fits at m (straight preferred), or null if it fits at none. */
+  const angleAt = (zone: Paths, m: [number, number]): number | null => {
+    if (!zone.length || !inside(zone, m[0], m[1])) return null;
+    const e = edgeDist(zone, m[0], m[1]);
+    if (e < half - 0.6) return null;           // too tight whichever way it turns
+    if (e >= half * Math.SQRT2 + 0.1) return 0; // room for it at any angle
+    for (const a of SWITCH_ANGLES) if (fitsZone(zone, m, a)) return a;
+    return null;
+  };
+  type Spot = { m: [number, number]; a: number };
+  /** The spot nearest to `c` where the socket fits, turned if it must (rings around c, closest first), or null. */
+  const nearestFit = (cav: Paths, c: [number, number]): Spot | null => {
     const zone = zoneOf(cav);
-    if (fitsZone(zone, c)) return c;
-    if (!cav.length || !fitsZone(zone, deepestPoint(cav))) return null; // no room anywhere: don't search
+    const a0 = angleAt(zone, c);
+    if (a0 !== null) return { m: c, a: a0 };
+    if (!cav.length) return null;
+    const deep = deepestPoint(cav), aDeep = angleAt(zone, deep);
+    if (aDeep === null) return null; // no room anywhere: don't search
     const b = bounds(cav)!, R = Math.max(b.w, b.h);
     for (let r = 0.75; r <= R; r += 0.75) {
       const n = Math.max(8, Math.min(48, Math.round((2 * Math.PI * r) / 1.5)));
-      let best: [number, number] | null = null;
-      for (let i = 0; i < n && !best; i++) {
+      for (let i = 0; i < n; i++) {
         const t = (i / n) * Math.PI * 2;
         const m: [number, number] = [c[0] + Math.cos(t) * r, c[1] + Math.sin(t) * r];
-        if (fitsZone(zone, m)) best = m;
+        const a = angleAt(zone, m);
+        if (a !== null) return { m, a };
       }
-      if (best) return best;
     }
-    return deepestPoint(cav);
+    return { m: deep, a: aDeep };
   };
   /** Middle of a shape: the centre of its area (steady with ears, whiskers, tails). */
   const middle = (o: Paths): [number, number] => {
@@ -253,36 +283,38 @@ export function buildModel(inp: BuildInput): Model {
   // to the middle that fits. The shape itself is never changed for it, only grown as a last resort.
   const mid0 = middle(outline);
   const target: [number, number] = d.mech.auto ? mid0 : [mid0[0] + d.mech.x, mid0[1] + d.mech.y];
-  let mech: [number, number] = d.mech.auto ? nearestFit(cavity, target) ?? target : target;
+  const first = d.mech.auto ? nearestFit(cavity, target) : null;
+  let mech: [number, number] = first ? first.m : target;
+  let mechA = first ? first.a : d.mech.auto ? 0 : angleAt(zoneOf(cavity), target) ?? 0;
   let grown = 1;
-  if (!fits(cavity, mech) && d.fit.autoGrow) {
+  if (!fits(cavity, mech, mechA) && d.fit.autoGrow) {
     // 1) a hand-placed switch that doesn't fit moves to the nearest spot that does
     if (!d.mech.auto) {
-      const m = nearestFit(cavity, target);
-      if (m) { mech = m; notes.push("The switch was moved to the nearest spot where it fits."); }
+      const s = nearestFit(cavity, target);
+      if (s) { mech = s.m; mechA = s.a; notes.push("The switch was moved to the nearest spot where it fits."); }
     }
     // 2) no room anywhere: grow the whole shape around its middle, then place nearest the middle again
-    if (!fits(cavity, mech)) {
+    if (!fits(cavity, mech, mechA)) {
       const [cx, cy] = mid0;
       const at = (k: number) => {
         const o = scaleAbout(outline, k, cx, cy), cav = solid(offset(o, -wall));
-        return { o, cav, m: nearestFit(cav, [cx + (target[0] - cx) * k, cy + (target[1] - cy) * k]) };
+        return { o, cav, s: nearestFit(cav, [cx + (target[0] - cx) * k, cy + (target[1] - cy) * k]) };
       };
       let lo = 1, hi = 1, hit = null as ReturnType<typeof at> | null;
-      for (let i = 0; i < 16 && !hit; i++) { lo = hi; hi *= 1.08; const r = at(hi); if (fits(r.cav, r.m)) hit = r; }
+      for (let i = 0; i < 16 && !hit; i++) { lo = hi; hi *= 1.08; const r = at(hi); if (r.s) hit = r; }
       // Thin symbols can otherwise turn into very long clickers or fail to
       // fit at all. Support the socket locally when scaling would exceed 60%.
       if (art?.twemoji && d.shape.id === "traced" && !d.shape.lock && (!hit || hi > 1.6)) {
-        mech = [cx, cy];
+        mech = [cx, cy]; mechA = 0;
         const support = offset(foot(mech), wall + room + 0.5);
         outline = solid(connect(union(outline, support), 2 * (wall + room + 1)));
         cavity = solid(offset(outline, -wall));
         ob = bounds(outline)!;
         notes.push("Added a wider centre so the switch fits under this emoji.");
       } else if (hit) {
-        for (let i = 0; i < 4; i++) { const mid = (lo + hi) / 2, r = at(mid); if (fits(r.cav, r.m)) { hi = mid; hit = r; } else lo = mid; }
+        for (let i = 0; i < 4; i++) { const mid = (lo + hi) / 2, r = at(mid); if (r.s) { hi = mid; hit = r; } else lo = mid; }
         grown = hi;
-        outline = hit.o; cavity = hit.cav; mech = hit.m!; ob = bounds(outline)!;
+        outline = hit.o; cavity = hit.cav; mech = hit.s!.m; mechA = hit.s!.a; ob = bounds(outline)!;
         if (artGeo) artGeo = {
           silhouette: scaleAbout(artGeo.silhouette, grown, cx, cy),
           regions: artGeo.regions.map((r) => ({ ...r, paths: scaleAbout(r.paths, grown, cx, cy) })),
@@ -292,8 +324,8 @@ export function buildModel(inp: BuildInput): Model {
       }
     }
   }
-  const socketFoot = foot(mech);
-  if (!fits(cavity, mech))
+  const socketFoot = foot(mech, mechA);
+  if (!fits(cavity, mech, mechA))
     warnings.push("The switch socket doesn't fit inside this shape. Turn on “Auto-grow” in Fit, make it bigger, or use a thinner wall.");
 
   const capH = dome ? 10 : 4.2;
@@ -394,7 +426,7 @@ export function buildModel(inp: BuildInput): Model {
     if (g) parts.push({ key: "skirt", name: "Cover skirt", geo: g, color: lidColor, stage: "lid", print: true });
   }
   if (riser > 0.2) {
-    const g = extrude(roundRect(mech[0], mech[1], 14, 14, 2), riser + 0.01, capZ + capH - 0.005, 0);
+    const g = extrude(squareAt(mech, 14, 2, mechA), riser + 0.01, capZ + capH - 0.005, 0);
     if (g) parts.push({ key: "riser", name: "Riser", geo: g, color: lidColor, stage: "lid", print: true });
   }
 
@@ -408,7 +440,7 @@ export function buildModel(inp: BuildInput): Model {
     // press never reaches the socket: no gaps in the wall
     // Use the same cutter on both halves. Re-cutting with the rounded result
     // can leave tiny slivers where the guide runs alongside the socket.
-    const clearance = offset(foot(mech), 0.8);
+    const clearance = offset(foot(mech, mechA), 0.8);
     const overSock = intersect(ring, clearance);
     const free = subtract(ring, clearance);
     const gh = d.fit.travel + d.fit.guideDepth;
@@ -423,23 +455,23 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- keycap / stem plug from the supplied models ---------- */
   if (models) {
     if (dome) {
-      const capGeo = place(models.dome, mech[0], mech[1], capZ, d.fit.capScale);
+      const capGeo = place(models.dome, mech[0], mech[1], capZ, d.fit.capScale, mechA);
       if (d.fit.fuse) joinToLid.push(capGeo);
       else parts.push({ key: "cap", name: "Dome keycap", geo: capGeo, color: d.colors.cap, stage: "cap", print: true });
     } else {
       // top2 turned over: the flat end joins the button top, the chamfered end meets the switch stem.
       // It reaches 0.05 mm into the top so the two print as one solid piece.
-      const plug = place(stemUp(models.stem), mech[0], mech[1], capZ + riser + 0.05, d.fit.capScale);
+      const plug = place(stemUp(models.stem), mech[0], mech[1], capZ + riser + 0.05, d.fit.capScale, mechA);
       if (riser > 0.2) plug.translate(0, 0, -riser); // the riser block fills the gap above it
       joinToLid.push(plug);
     }
-    if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock), color: d.colors.shell, stage: "shell", print: true });
+    if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock, mechA), color: d.colors.shell, stage: "shell", print: true });
     else {
       // socket block with clicker-base2 cut out of it, slab by slab between the file's own heights
-      const hole = place(models.slimSocket, mech[0], mech[1], BASE2_Z, sock);
+      const hole = place(models.slimSocket, mech[0], mech[1], BASE2_Z, sock, mechA);
       const pos = hole.getAttribute("position");
       const zs = [...new Set(Array.from({ length: pos.count }, (_, i) => Math.round(pos.getZ(i) * 1000) / 1000))].sort((a, b) => a - b);
-      const block = foot(mech);
+      const block = foot(mech, mechA);
       const slabs: (THREE.BufferGeometry | null)[] = [extrude(block, BASE2_Z, 0, 0)];
       for (let i = 0; i + 1 < zs.length; i++) {
         const z0 = zs[i], z1 = zs[i + 1];
@@ -455,7 +487,7 @@ export function buildModel(inp: BuildInput): Model {
     if (riserPart) { joinToLid.push(riserPart.geo); parts.splice(parts.indexOf(riserPart), 1); }
     if (lid) lid.geo = mergeSimple([lid.geo.index ? lid.geo.toNonIndexed() : lid.geo, ...joinToLid.map((g) => (g.index ? g.toNonIndexed() : g))]);
   }
-  const lidFootCheck = roundRect(mech[0], mech[1], dome ? 18 : 6, dome ? 18 : 6, 2);
+  const lidFootCheck = squareAt(mech, dome ? 18 : 6, 2, mechA);
   if (area(subtract(lidFootCheck, lidOutline)) > 0.4) warnings.push("The keycap pokes outside the button top — make the shape bigger or move the switch.");
 
   /* ---------- underside engraving + feet ---------- */
@@ -520,7 +552,7 @@ export function buildModel(inp: BuildInput): Model {
   const ab = bounds(all) ?? ob;
   const topZ = parts.reduce((m, p) => { p.geo.computeBoundingBox(); return Math.max(m, p.geo.boundingBox!.max.z); }, 0);
   return {
-    parts, outline, lidOutline, cavity, regions, texts: textGeo, mech, socketFoot, charm, feet, artMap: artGeo?.map ?? null,
+    parts, outline, lidOutline, cavity, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, artMap: artGeo?.map ?? null,
     dims: { shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
   };
 }

@@ -23,14 +23,16 @@ export const BASE_TRACE: TraceOpts = {
 };
 
 export interface Swatch { r: number; g: number; b: number; count: number }
-/** Vectorised artwork. Layers are stacked: layer i covers every colour drawn above it. */
+export type Tracer = "custom" | "vtracer";
 export interface PieceEdit { idx: number; x: number; y: number; color?: string; lift?: number; hide?: boolean }
 
 export interface Artwork {
   name: string;
   source: "photo" | "vector" | "emoji" | "wordart" | "sticker";
   twemoji?: string;       // Unicode hex sequence, absent for older font-rendered emoji
-  src: string;            // data URL of the raster that was traced
+  src: string;            // original image data URL
+  engine?: Tracer | "svg"; // older projects used the custom tracer
+  svgFallback?: boolean;
   width: number; height: number;
   preset: TracePreset;
   colors: number;          // requested colour count
@@ -38,6 +40,7 @@ export interface Artwork {
   palette: Swatch[];
   borderLabel: number;
   mapping: number[];       // palette index -> target index, -1 removed
+  /** Custom layers are stacked. SVG and VTracer keep one cutout per original colour. */
   layers: { idx: number; d: string }[];
   recolor: Record<number, string>;
   lift: Record<number, number>; // per colour extra height (mm)

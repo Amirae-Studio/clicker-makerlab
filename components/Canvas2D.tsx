@@ -121,7 +121,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
           <path d={D(model.socketFoot)} fill="none" stroke="transparent" strokeWidth={unit * 10} pointerEvents="stroke" />
           <path d={D(model.socketFoot)} fill="none" stroke={dark ? "#fff" : "#18171c"} strokeWidth={unit * 1.4} strokeDasharray={`${unit * 5} ${unit * 4}`} />
           <circle cx={model.mech[0]} cy={-model.mech[1]} r={unit * 9} fill="transparent" />
-          <path d={`M${model.mech[0] - 3} ${-model.mech[1]}h6M${model.mech[0]} ${-model.mech[1] - 3}v6`} stroke={dark ? "#fff" : "#18171c"} strokeWidth={unit * 1.4} />
+          <path d={`M${model.mech[0] - 3} ${-model.mech[1]}h6M${model.mech[0]} ${-model.mech[1] - 3}v6`} transform={model.mechAngle ? `rotate(${-model.mechAngle} ${model.mech[0]} ${-model.mech[1]})` : undefined} stroke={dark ? "#fff" : "#18171c"} strokeWidth={unit * 1.4} />
         </g>
 
         {/* lettering */}

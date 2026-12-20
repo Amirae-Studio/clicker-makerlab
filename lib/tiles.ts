@@ -1,6 +1,7 @@
 import type { TileSampler } from "./shell";
 import type { Artwork } from "./types";
 import { loadFont } from "./fonts";
+import { visibleLayers } from "./colors";
 
 /**
  * Custom wall patterns. Any picture becomes a repeating height tile:
@@ -61,6 +62,6 @@ export function artTileSrc(art: Artwork): string {
   ctx.translate(art.width * k * pad, art.height * k * pad);
   ctx.scale(k, k);
   ctx.fillStyle = "#000";
-  if (art.layers[0]) ctx.fill(new Path2D(art.layers[0].d), "evenodd");
+  for (const layer of visibleLayers(art)) ctx.fill(new Path2D(layer.d), "evenodd");
   return c.toDataURL("image/png");
 }

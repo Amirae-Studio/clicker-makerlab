@@ -1,12 +1,13 @@
 "use client";
 import dynamic from "next/dynamic";
+import Image from "next/image";
 import { useCallback, useEffect, useState } from "react";
 import {
   Shapes, Type, Layers, Palette, Mountain, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
-  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, MousePointerClick, Expand, Minimize2,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, Expand, Minimize2,
 } from "lucide-react";
-import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit } from "@/lib/types";
-import { fileToDataUrl, makeArtwork } from "@/lib/vectorize";
+import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import { artworkFromFile } from "@/lib/vectorize";
 import { mmToArt } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
 import type { Paths } from "@/lib/geom";
@@ -51,6 +52,7 @@ const TABS = GROUPS.flat();
 export default function Studio() {
   const h = useHistory({ design: DEFAULT_DESIGN, art: null });
   const { design, art, setDesign, setArt } = h;
+  const [tracer, setTracer] = useState<Tracer>("custom");
   const [tab, setTab] = useState<Tab | null>("art");
   const [view, setView] = useState<"3d" | "2d">("3d");
   const [exploded, setExploded] = useState(true);
@@ -116,12 +118,12 @@ export default function Studio() {
     const p = async (e: ClipboardEvent) => {
       const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
       if (!f) return;
-      setToast("Tracing your pasted picture…");
-      try { onNewArt(await makeArtwork(await fileToDataUrl(f), f.name || "pasted", "photo")); } catch { setToast("Couldn't read that picture"); }
+      setToast("Reading your pasted picture…");
+      try { onNewArt(await artworkFromFile(f, undefined, tracer)); } catch { setToast("Couldn't read that picture"); }
     };
     window.addEventListener("keydown", k); window.addEventListener("paste", p);
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("paste", p); };
-  }, [h, onNewArt]);
+  }, [h, onNewArt, tracer]);
 
   const bed = BEDS.find((b) => b.id === design.bed) ?? BEDS[0];
   const doExport = async () => {
@@ -179,9 +181,7 @@ export default function Studio() {
       {/* top bar */}
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-panel px-4">
         <div className="flex items-center gap-2.5">
-          <div className="grid size-8 place-items-center rounded-[10px] bg-accent text-white shadow-[0_6px_14px_-6px_rgb(255_90_46/0.9)]">
-            <MousePointerClick className="size-[18px]" />
-          </div>
+          <Image src="/clickermaker.png" alt="" width={40} height={40} loading="eager" />
           <div className="leading-tight">
             <div className="text-[14px] font-bold tracking-tight">Maker Lab</div>
             <div className="text-[11px] text-muted">Clickermaker</div>
@@ -274,7 +274,7 @@ export default function Studio() {
             <button type="button" onClick={() => setTab(null)} title="Close" className="grid size-7 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>
           </header>
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <ArtworkPanel art={art} setArt={setArt} onNewArt={onNewArt} />
+            <ArtworkPanel tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt} />
           </div>
         </section>
 

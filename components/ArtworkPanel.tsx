@@ -2,8 +2,9 @@
 import dynamic from "next/dynamic";
 import { useRef, useState } from "react";
 import { Image as ImageIcon, PenTool, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw } from "lucide-react";
-import { TRACE_PRESETS, type Artwork, type TracePreset } from "@/lib/types";
-import { colorOf, makeTwemoji, fileToDataUrl, makeArtwork, retrace, rgbHex, svgToPng, wordToPng } from "@/lib/vectorize";
+import { TRACE_PRESETS, type Artwork, type TracePreset, type Tracer } from "@/lib/types";
+import { artworkFromFile, colorOf, makeTwemoji, makeArtwork, makeSvg, retrace, rgbHex, wordToPng } from "@/lib/vectorize";
+import { visibleLayers } from "@/lib/colors";
 import { STICKERS } from "@/lib/stickers";
 import { loadFont } from "@/lib/fonts";
 import { Btn, ColorPick, Section, Segmented, Slider, Toggle, cx, Note } from "./ui";
@@ -23,13 +24,15 @@ const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
 ];
 
 interface Props {
+  tracer: Tracer;
+  setTracer: (tracer: Tracer) => void;
   art: Artwork | null;
   setArt: (a: Artwork | null) => void;
   /** a brand-new picture */
   onNewArt: (a: Artwork) => void;
 }
 
-export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
+export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer }: Props) {
   const [src, setSrc] = useState<Src>("photo");
   const [busy, setBusy] = useState<{ stage: string; pct: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -37,25 +40,44 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
   const [mergeFrom, setMergeFrom] = useState<number | null>(null);
   const [nColors, setNColors] = useState<number | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const alternate = useRef<Artwork | null>(null);
   const [drag, setDrag] = useState(false);
 
   const progress = (stage: string, pct: number) => setBusy({ stage, pct });
   const run = async (f: () => Promise<Artwork>, fresh = true) => {
+    if (busy) return;
     setErr(null); setBusy({ stage: "Reading picture", pct: 0.01 });
-    try { const a = await f(); if (fresh) onNewArt(a); else setArt(a); } catch (e) { setErr(String((e as Error).message ?? e)); }
+    try {
+      const a = await f();
+      setMergeFrom(null);
+      setNColors(null);
+      if (fresh) {
+        alternate.current = null;
+        onNewArt(a);
+      } else setArt(a);
+    } catch (e) { setErr(String((e as Error).message ?? e)); }
     setBusy(null);
   };
-  const fromFile = async (f: File) => {
-    if (f.type === "image/svg+xml" || f.name.endsWith(".svg")) {
-      const png = await svgToPng(await f.text());
-      return run(() => makeArtwork(png, f.name, "vector", "logo", 4, progress));
-    }
-    const url = await fileToDataUrl(f);
-    return run(() => makeArtwork(url, f.name, "photo", "cartoon", 4, progress));
-  };
+  const fromFile = (f: File) => run(() => artworkFromFile(f, progress, tracer));
   const re = (change: Parameters<typeof retrace>[1]) => art && run(() => retrace(art, change, progress), false);
-
-  const kept = art ? art.layers.map((l) => l.idx) : [];
+  const kept = art ? visibleLayers(art).map((l) => l.idx) : [];
+  const active = art?.engine ?? (art ? "custom" : tracer);
+  const chooseTracer = (engine: Tracer) => {
+    setTracer(engine);
+    if (!art || active === engine || active === "svg") return;
+    run(async () => {
+      const cached = alternate.current;
+      const match = cached && cached.src === art.src && (cached.engine ?? "custom") === engine &&
+        cached.preset === art.preset && cached.colors === art.colors && cached.smoothing === art.smoothing;
+      const result = match ? cached : await retrace(art, { engine }, progress);
+      alternate.current = art;
+      return result;
+    }, false);
+  };
+  const switcher = active !== "svg" && (
+    <Segmented<Tracer> value={active} onChange={chooseTracer}
+      options={[{ id: "custom", label: "Custom" }, { id: "vtracer", label: "VTracer" }]} />
+  );
   const total = art ? art.palette.reduce((s, p) => s + p.count, 0) : 1;
 
   return (
@@ -72,7 +94,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
         </div>
       </div>
 
-      <div className="scroll-thin flex-1 overflow-y-auto">
+      <fieldset disabled={!!busy} className="scroll-thin min-w-0 flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
           {(src === "photo" || src === "vector") && (
             <div
@@ -95,8 +117,6 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
           {src === "emoji" && (
             <EmojiPicker busy={!!busy} selected={art?.twemoji}
               onPick={(hexcode, label) => {
-                setNColors(null);
-                setMergeFrom(null);
                 run(() => makeTwemoji(hexcode, label, progress));
               }} />
           )}
@@ -111,14 +131,14 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
               </div>
               <Btn variant="primary" className="w-full" onClick={() => run(async () => {
                 await loadFont(word.font); await document.fonts.ready;
-                return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress);
+                return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress, tracer);
               }, false)}>Use as artwork</Btn>
             </div>
           )}
           {src === "sticker" && (
             <div className="grid grid-cols-3 gap-2">
               {STICKERS.map((s) => (
-                <button key={s.id} type="button" onClick={() => run(async () => makeArtwork(await svgToPng(s.svg), s.label, "sticker", "logo", 4, progress))}
+                <button key={s.id} type="button" onClick={() => run(() => makeSvg(s.svg, s.label, "sticker", progress))}
                   className="rounded-2xl bg-sunk p-2 text-[11px] font-semibold text-ink-2 transition hover:-translate-y-0.5 hover:bg-line">
                   <span className="mb-1 block h-14" dangerouslySetInnerHTML={{ __html: s.svg.replace("<svg ", '<svg width="100%" height="100%" ') }} />
                   {s.label}
@@ -136,30 +156,42 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
           {err && <div className="mt-3"><Note tone="warn">{err}</Note></div>}
         </div>
 
+        {!art && src === "photo" && <Section title="Image tracer">{switcher}</Section>}
         {art && (
           <>
-            <Section title="Colour analysis" hint={`${kept.length} ${kept.length === 1 ? "colour" : "colours"} found by image-to-svg`}>
-              <div className="flex flex-wrap gap-1.5">
-                {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
-                  <button key={p} type="button" onClick={() => re({ preset: p })}
-                    className={cx("rounded-full px-3 py-1 text-xs font-semibold transition", art.preset === p ? "bg-ink text-panel" : "bg-sunk text-ink-2 hover:bg-line")}>
-                    {TRACE_PRESETS[p].label}
-                  </button>
-                ))}
-              </div>
-              <Slider label="Colours" min={2} max={24} def={4} value={nColors ?? art.colors} onChange={setNColors} tip="How many colours to split the picture into. Change it, then press Re-analyse." />
-              {nColors !== null && nColors !== art.colors && (
-                <div className="pop-in flex gap-2">
-                  <Btn variant="primary" className="flex-1 justify-center" onClick={() => { re({ colors: nColors }); setNColors(null); }}>
-                    <RefreshCw className="size-4" />Re-analyse with {nColors} colours
-                  </Btn>
-                  <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
+            {active === "svg" ? (
+              <Section title="Original SVG" hint="Using the original paths and fills.">
+                <div className="flex flex-wrap gap-1">
+                  {kept.map(i => <span key={i} title={colorOf(art, i)} className="size-5 rounded-full border border-black/10" style={{ background: colorOf(art, i) }} />)}
                 </div>
-              )}
-              <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
-              {!art.twemoji && <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })} tip="Drops the colour that fills the picture's border" />}
-            </Section>
-            <Section title="Colours" hint="Recolour, hide, merge or raise each colour.">
+              </Section>
+            ) : (
+              <Section title="Image tracer" hint="Switch tracers to compare the same picture.">
+                {switcher}
+                {art.svgFallback && <Note tone="warn">This SVG uses effects or detail that need raster tracing.</Note>}
+                <div className="flex flex-wrap gap-1.5">
+                  {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
+                    <button key={p} type="button" onClick={() => re({ preset: p })}
+                      className={cx("rounded-full px-3 py-1 text-xs font-semibold transition", art.preset === p ? "bg-ink text-panel" : "bg-sunk text-ink-2 hover:bg-line")}>
+                      {TRACE_PRESETS[p].label}
+                    </button>
+                  ))}
+                </div>
+                <Slider label="Colours" min={2} max={24} def={4} value={nColors ?? art.colors} onChange={setNColors} tip="How many colours to split the picture into. Change it, then press Re-analyse." />
+                {nColors !== null && nColors !== art.colors && (
+                  <div className="pop-in flex gap-2">
+                    <Btn variant="primary" className="flex-1 justify-center" onClick={() => { re({ colors: nColors }); setNColors(null); }}>
+                      <RefreshCw className="size-4" />Re-analyse with {nColors} colours
+                    </Btn>
+                    <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
+                  </div>
+                )}
+                {(active === "custom" || TRACE_PRESETS[art.preset].o.mode === "curves") &&
+                  <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />}
+                {!art.twemoji && art.borderLabel >= 0 && <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })} tip="Drops the colour that fills the picture's border" />}
+              </Section>
+            )}
+            <Section title={`${kept.length} ${kept.length === 1 ? "colour" : "colours"}`} hint="Recolour, hide, merge or raise each colour.">
               {mergeFrom !== null && <Note tone="fun">Pick the colour to merge <b>{colorOf(art, mergeFrom)}</b> into… <button className="underline" onClick={() => setMergeFrom(null)}>cancel</button></Note>}
               <div className="space-y-2">
                 {art.palette.map((p, i) => {
@@ -175,7 +207,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
                           <div className="font-mono text-[11px] uppercase">{colorOf(art, i)}{art.recolor[i] && <span className="ml-1 text-muted line-through">{rgbHex(p)}</span>}</div>
                           <div className="mt-1 h-1 overflow-hidden rounded-full bg-sunk"><div className="h-full rounded-full" style={{ width: `${Math.max(2, share)}%`, background: colorOf(art, i) }} /></div>
                         </div>
-                        <button type="button" title="Merge into another colour" onClick={(e) => { e.stopPropagation(); setMergeFrom(i); }} className="rounded-lg p-1.5 text-muted hover:bg-sunk hover:text-ink"><Merge className="size-4" /></button>
+                        <button type="button" disabled={removed} title="Merge into another colour" onClick={(e) => { e.stopPropagation(); setMergeFrom(i); }} className="rounded-lg p-1.5 text-muted hover:bg-sunk hover:text-ink"><Merge className="size-4" /></button>
                         <button type="button" title={removed ? "Bring back" : "Remove this colour"} onClick={(e) => { e.stopPropagation(); re({ mapping: art.mapping.map((t, j) => (j === i ? (removed ? i : -1) : t)) }); }} className="rounded-lg p-1.5 text-muted hover:bg-sunk hover:text-ink">
                           {removed ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                         </button>
@@ -196,8 +228,8 @@ export default function ArtworkPanel({ art, setArt, onNewArt }: Props) {
             </Section>
           </>
         )}
-        {!art && !busy && src !== "emoji" && <div className="px-5 pb-6"><Segmented size="sm" value="x" onChange={() => {}} options={[{ id: "x", label: "Tip: transparent PNGs trace best" }]} /></div>}
-      </div>
+        {!art && !busy && src === "photo" && <p className="px-5 py-4 text-center text-xs text-muted">Transparent PNGs trace best.</p>}
+      </fieldset>
     </div>
   );
 }

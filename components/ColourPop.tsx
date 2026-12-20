@@ -1,7 +1,7 @@
 "use client";
 import { RotateCcw, Trash2, X, Plus, PaintBucket, MousePointerClick } from "lucide-react";
 import type { Artwork, PieceEdit } from "@/lib/types";
-import { colorOf } from "@/lib/vectorize";
+import { colorOf, visibleLayers } from "@/lib/colors";
 import { Slider, cx } from "./ui";
 
 /** The card that opens when pieces of the picture are clicked (Flat or 3D view). Only those pieces change. */
@@ -17,7 +17,7 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
   const cur = first ? first.color ?? base : base;
   const same = sel.every((q) => (list[q.piece].color ?? colorOf(art, q.idx)).toLowerCase() === cur.toLowerCase());
   const anyColor = sel.some((q) => list[q.piece].color);
-  const palette = art.layers.map((l) => colorOf(art, l.idx));
+  const palette = visibleLayers(art).map((l) => colorOf(art, l.idx));
   const on = new Set(sel.map((q) => q.piece));
   const edit = (ch: Partial<PieceEdit>) => {
     setArt({
