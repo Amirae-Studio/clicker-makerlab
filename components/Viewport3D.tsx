@@ -1,9 +1,9 @@
 "use client";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { OrbitControls, Grid, RoundedBox, ContactShadows } from "@react-three/drei";
+import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import type { Model, Part } from "@/lib/build";
+import type { Model, Part, Stage } from "@/lib/build";
 
 export interface ViewOpts { exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
 
@@ -21,26 +21,56 @@ const textId = (key: string) => (key.startsWith("txt-") ? key.slice(4) : key.sta
 export type Picked = { idx: number; piece: number }[];
 /** what a click on the picture hit: its colour, the edited piece (if any) and the spot in mm */
 export type PickHit = { idx: number; piece?: number; x: number; y: number; add?: boolean };
+/* ---------------- focus: which parts a tool edits, and where the camera looks from ---------------- */
+
+type View = {
+  /** the parts the camera frames */
+  frame: (key: string, stage: Stage) => boolean;
+  /** camera direction from the target (Y is up) */
+  dir: [number, number, number];
+};
+/** one view per part of the clicker: the top, the shell, its underside and the inside */
+const VIEWS = {
+  top: { frame: (_: string, s: Stage) => s === "lid", dir: [-0.45, 0.8, 0.85] },
+  shell: { frame: (_: string, s: Stage) => s === "shell", dir: [0.75, 0.6, 0.85] },
+  under: { frame: (_: string, s: Stage) => s === "shell", dir: [0.45, -0.85, 0.6] },
+  inside: { frame: (k: string) => k === "socket" || k === "cap", dir: [0.3, 1, 0.55] },
+} satisfies Record<string, View>;
+type ViewId = keyof typeof VIEWS;
+/** the camera view each tool uses; tools that share a view don't move the camera between them */
+const FOCUS: Record<string, ViewId> = {
+  art: "top", depth: "top", text: "top",
+  shape: "shell", shell: "shell", charm: "shell",
+  under: "under",
+  switch: "inside", fit: "inside",
+};
+const OVERVIEW: [number, number, number] = [0.42, 0.55, 0.72];
+/** clicking a part in 3D opens the tool that edits it */
+const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "depth", skirt: "depth", riser: "depth" };
+
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-function PartMesh({ p, clip, api, picked, onPick }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void }) {
+function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void }) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
+  const opens = !tid && ci === null && onOpen ? OPENS[p.key] : undefined;
   return (
-    <mesh geometry={p.geo} castShadow receiveShadow
+    <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
       position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
       onPointerDown={tid ? (e) => { e.stopPropagation(); api!.start(tid, e); } : undefined}
       onPointerMove={tid ? (e) => api!.move(e) : undefined}
       onPointerUp={tid ? (e) => api!.end(e) : undefined}
-      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); } : undefined}
-      onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
-      onPointerOut={tid || ci !== null ? () => { document.body.style.cursor = ""; } : undefined}>
+      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); }
+        : opens ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onOpen!(opens); } : undefined}
+      onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }
+        : opens ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
+      onPointerOut={tid || ci !== null || opens ? () => { document.body.style.cursor = ""; } : undefined}>
       <meshPhysicalMaterial
         key={clip.length} color={p.color} roughness={p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-        emissive={sel ? "#ff5a2e" : "#000000"} emissiveIntensity={sel ? 0.18 : 0}
+        emissive={sel ? "#d6336c" : "#000000"} emissiveIntensity={sel ? 0.18 : 0}
         clearcoat={p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={0.6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
       />
     </mesh>
@@ -94,7 +124,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
   };
 }
 
-function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey }: Props) {
+function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen }: Props) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
   const parts = useMemo(() => model?.parts ?? [], [model]);
   // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
@@ -125,35 +155,39 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
   }, [model]);
   useFrame((_, dt) => { if (intro.current < 1) intro.current = Math.min(1, intro.current + dt / 1.4); });
   const flyBase = (model?.dims.top ?? 40) + 30;
+  // the open tool's camera view; tools without a part of their own (Palette, Project, panel closed) keep the last one
+  const toolView = focus ? FOCUS[focus] : undefined;
+  const [held, setHeld] = useState<ViewId | null>(toolView ?? null);
+  if (toolView && toolView !== held) setHeld(toolView);
+  const viewKey = toolView ?? held;
+  const view = viewKey ? VIEWS[viewKey] : undefined;
+  const frame = (p: Part) => !!view?.frame(p.key, p.stage);
+  const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={onOpen} />;
   return (
     <>
-      <color attach="background" args={[opts.dark ? "#101013" : "#f2f2f0"]} />
-      <Fit size={size} />
+      <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
+      <CameraRig root={root} size={size} dir={view?.dir ?? OVERVIEW} focusKey={`${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} closeUp={!!view} />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
       <ambientLight intensity={0.25} />
+      <directionalLight position={[40, -120, 60]} intensity={0.9} />
 
-      {/* print bed */}
+      {/* print bed: a removable textured sheet on a heatbed */}
       <group position={[0, -0.01, 0]} onPointerDown={() => { onSelect(null); onPick?.(null); }}>
-        <RoundedBox args={[opts.bed.w, 2, opts.bed.d]} radius={6} smoothness={4} position={[0, -1, 0]} receiveShadow>
-          {/* see-through, so the underside of the clicker can be seen from below */}
-          <meshStandardMaterial color={opts.plate} roughness={0.85} transparent opacity={0.35} depthWrite={false} />
-        </RoundedBox>
-        <Grid args={[opts.bed.w, opts.bed.d]} cellSize={5} sectionSize={50} cellThickness={0.6} sectionThickness={1.1}
-          cellColor={opts.dark ? "#2e2e35" : "#c9c9c4"} sectionColor={opts.dark ? "#44444c" : "#adada7"} fadeDistance={900} position={[0, 0.02, 0]} />
-        <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.4} far={60} />
+        <BuildPlate w={opts.bed.w} d={opts.bed.d} color={opts.plate} />
+        <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.45} far={60} />
       </group>
 
       {/* model: built Z-up in mm, so tip it onto the Y-up scene */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group ref={root} position={[-mech[0], -mech[1], 0]}>
-          <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
-          <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => <PartMesh key={p.key} p={p} clip={clip} />)}</Lift>
-          <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} api={api} picked={picked} onPick={onPick ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+          <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => mesh(p))}</Lift>
+          <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
+          <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={onOpen} api={api} picked={picked} onPick={onPick ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
         </group>
       </group>
-      <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} target={[0, size * 0.2, 0]} />
+      <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} />
     </>
   );
 }
@@ -163,6 +197,12 @@ interface Props {
   picked?: Picked; onPick?: (hit: PickHit | null) => void;
   /** a change of this key plays the assemble animation when the next model arrives */
   animKey?: string; building?: boolean;
+  /** the open tool: the camera flies to the part it edits */
+  focus?: string | null;
+  /** px of the view covered by a panel on the left: the model is framed in the space that is left */
+  inset?: number;
+  /** a click on a part asks to open the tool that edits it */
+  onOpen?: (tab: string) => void;
 }
 
 const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
@@ -188,20 +228,161 @@ function Lift({ to, x = 0, gref, children, intro, fly = 0, delay = 0 }: { to: nu
   return <group ref={ref}>{children}</group>;
 }
 
-function Fit({ size }: { size: number }) {
-  const { camera } = useThree();
-  const view = useThree((s) => s.size);
-  const aspect = view.width / Math.max(1, view.height);
-  const done = useRef(0);
+/**
+ * Flies the camera to frame the parts the open tool edits, from that tool's angle,
+ * and shifts the picture so the model sits in the part of the view not under the panel.
+ * Grabbing the view to orbit hands control straight back to the user.
+ */
+type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3 };
+function CameraRig({ root, size, dir, focusKey, inset, intro, closeUp }: { root: React.RefObject<THREE.Group | null>; size: number; dir: [number, number, number]; focusKey: string; inset: number; intro: React.RefObject<number>; closeUp: boolean }) {
+  const controls = useThree((s) => s.controls) as unknown as Controls | null;
+  const fly = useRef({ on: true, t: 0 });
+  const fitted = useRef(0);
+  const tmp = useMemo(() => ({ box: new THREE.Box3(), sphere: new THREE.Sphere(), pos: new THREE.Vector3(), dir: new THREE.Vector3() }), []);
+  useEffect(() => { fly.current = { on: true, t: 0 }; }, [focusKey]);
+  // a much bigger or smaller model (new picture, parts pulled apart) is framed again
   useEffect(() => {
-    if (Math.abs(done.current - size) < size * 0.35) return;
-    done.current = size;
-    // narrow windows need the camera further back so the whole clicker fits across
-    const d = Math.max(110, size * 3.4) * Math.max(1, 1.45 / aspect);
-    camera.position.set(d * 0.42, d * 0.55, d * 0.72);
-    camera.lookAt(0, size * 0.2, 0);
-  }, [size, camera, aspect]);
+    if (Math.abs(fitted.current - size) < size * 0.35) return;
+    fitted.current = size;
+    fly.current = { on: true, t: 0 };
+  }, [size]);
+  useEffect(() => {
+    if (!controls) return;
+    const stop = () => { fly.current.on = false; };
+    controls.addEventListener("start", stop);
+    return () => controls.removeEventListener("start", stop);
+  }, [controls]);
+  useFrame((state, dt) => {
+    const camera = state.camera as THREE.PerspectiveCamera, view = state.size, controls = state.controls as unknown as Controls | null;
+    const k = 1 - Math.exp(-dt * 5);
+    // slide the picture right by half the panel width, so the model is centred in what is left
+    const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const skew = -(inset / 2 / Math.max(1, view.width)) * camera.aspect * 2 * half * camera.getFilmWidth();
+    if (Math.abs(camera.filmOffset - skew) > 1e-4) {
+      camera.filmOffset = Math.abs(skew - camera.filmOffset) < 1e-3 ? skew : camera.filmOffset + (skew - camera.filmOffset) * k;
+      camera.updateProjectionMatrix();
+    }
+    const f = fly.current, g = root.current;
+    if (!f.on || !g || !controls) return;
+    const { box, sphere, pos } = tmp;
+    box.makeEmpty();
+    g.traverse((o) => { if ((o as THREE.Mesh).isMesh && o.userData.frame) box.expandByObject(o); });
+    if (box.isEmpty()) g.traverse((o) => { if ((o as THREE.Mesh).isMesh) box.expandByObject(o); });
+    if (box.isEmpty()) return;
+    f.t += dt;
+    box.getBoundingSphere(sphere);
+    // fit the sphere in the narrower of the two view angles (the panel takes width away)
+    const aspect = Math.max(0.3, (view.width - inset) / Math.max(1, view.height));
+    const fov = Math.min(2 * Math.atan(half), 2 * Math.atan(half * aspect));
+    const r = Math.max(sphere.radius, closeUp ? 20 : 22);
+    const dist = (r / Math.sin(fov / 2)) * (closeUp ? 1.85 : 1.02);
+    pos.copy(tmp.dir.set(...dir).normalize()).multiplyScalar(dist).add(sphere.center);
+    camera.position.lerp(pos, k);
+    controls.target.lerp(sphere.center, k);
+    const settled = camera.position.distanceTo(pos) < 0.2 && controls.target.distanceTo(sphere.center) < 0.2;
+    if ((settled && intro.current >= 1 && f.t > 0.4) || f.t > 3.5) f.on = false;
+  });
   return null;
+}
+
+/* ---------------- build plate ---------------- */
+
+/** Rounded rectangle (mm, centred), with an optional pull tab on the front edge (negative y). */
+function plateShape(w: number, d: number, r: number, tab?: { w: number; h: number }) {
+  const s = new THREE.Shape();
+  const x0 = -w / 2, x1 = w / 2, y0 = -d / 2, y1 = d / 2, t = 4;
+  s.moveTo(x0 + r, y0);
+  if (tab) {
+    const a = -tab.w / 2, b = tab.w / 2, y = y0 - tab.h;
+    s.lineTo(a - t, y0); s.quadraticCurveTo(a, y0, a, y0 - t);
+    s.lineTo(a, y + t); s.quadraticCurveTo(a, y, a + t, y);
+    s.lineTo(b - t, y); s.quadraticCurveTo(b, y, b, y + t);
+    s.lineTo(b, y0 - t); s.quadraticCurveTo(b, y0, b + t, y0);
+  }
+  s.lineTo(x1 - r, y0); s.quadraticCurveTo(x1, y0, x1, y0 + r);
+  s.lineTo(x1, y1 - r); s.quadraticCurveTo(x1, y1, x1 - r, y1);
+  s.lineTo(x0 + r, y1); s.quadraticCurveTo(x0, y1, x0, y1 - r);
+  s.lineTo(x0, y0 + r); s.quadraticCurveTo(x0, y0, x0 + r, y0);
+  return s;
+}
+
+/** The printed sheet surface: powder-coat speckle, a 10 mm grid, the print area and its size. */
+function sheetTexture(w: number, d: number, base: string) {
+  const W = 1024, H = Math.round((W * d) / w), k = W / w;
+  const c = document.createElement("canvas");
+  c.width = W; c.height = H;
+  const g = c.getContext("2d")!;
+  g.fillStyle = base; g.fillRect(0, 0, W, H);
+  const lum = new THREE.Color(base).getHSL({ h: 0, s: 0, l: 0 }).l;
+  const ink = lum > 0.5 ? "0,0,0" : "255,255,255";
+  // speckle, from a fixed seed so the sheet never flickers between rebuilds
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = rnd() > 0.5 ? `rgba(${ink},0.07)` : "rgba(0,0,0,0.14)";
+    g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 1.6, 1 + rnd() * 1.6);
+  }
+  const m = 6 * k; // print-area margin
+  g.lineWidth = 1;
+  for (let v = 0; v <= Math.max(w, d) / 2; v += 10) {
+    const strong = v % 50 === 0;
+    g.strokeStyle = `rgba(${ink},${strong ? 0.2 : 0.08})`;
+    for (const sx of v === 0 ? [1] : [1, -1]) {
+      const x = W / 2 + sx * v * k, y = H / 2 + sx * v * k;
+      if (x > m && x < W - m) { g.beginPath(); g.moveTo(x, m); g.lineTo(x, H - m); g.stroke(); }
+      if (y > m && y < H - m) { g.beginPath(); g.moveTo(m, y); g.lineTo(W - m, y); g.stroke(); }
+    }
+  }
+  g.strokeStyle = `rgba(${ink},0.3)`; g.setLineDash([4 * k, 3 * k]); g.lineWidth = 1.2;
+  g.beginPath(); g.roundRect(m, m, W - 2 * m, H - 2 * m, 4 * k); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = `rgba(${ink},0.55)`; g.lineWidth = 2; g.lineCap = "round";
+  const e = 9 * k, l = 9 * k;
+  for (const [sx, sy] of [[0, 0], [1, 0], [1, 1], [0, 1]]) {
+    const x = sx ? W - e : e, y = sy ? H - e : e, dx = sx ? -l : l, dy = sy ? -l : l;
+    g.beginPath(); g.moveTo(x + dx, y); g.lineTo(x, y); g.lineTo(x, y + dy); g.stroke();
+  }
+  g.fillStyle = `rgba(${ink},0.45)`; g.font = `600 ${Math.round(5 * k)}px system-ui, sans-serif`; g.textBaseline = "alphabetic";
+  g.textAlign = "left"; g.fillText("Textured PEI", e + 2 * k, H - e - 4 * k);
+  g.textAlign = "right"; g.fillText(`${w} × ${d} mm`, W - e - 2 * k, H - e - 4 * k);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  // ShapeGeometry UVs are in mm: map the sheet's -w/2..w/2 onto 0..1
+  tex.repeat.set(1 / w, 1 / d);
+  tex.offset.set(0.5, 0.5);
+  return tex;
+}
+
+/**
+ * A spring-steel sheet (with its front pull tab and steel edge) sitting on an aluminium heatbed.
+ * Only upward-facing surfaces are drawn, so the clicker's underside stays visible from below.
+ */
+function BuildPlate({ w, d, color }: { w: number; d: number; color: string }) {
+  const geo = useMemo(() => {
+    const tab = { w: Math.min(60, w * 0.3), h: 9 };
+    const sheet = plateShape(w, d, 8, tab), bed = plateShape(w + 14, d + 14, 12);
+    const ext = (sh: THREE.Shape, depth: number) => new THREE.ExtrudeGeometry(sh, { depth, bevelEnabled: false, curveSegments: 16 });
+    return { top: new THREE.ShapeGeometry(sheet, 16), edge: ext(sheet, 1.2), bedTop: new THREE.ShapeGeometry(bed, 16), bedSide: ext(bed, 5) };
+  }, [w, d]);
+  const tex = useMemo(() => sheetTexture(w, d, color), [w, d, color]);
+  useEffect(() => () => { Object.values(geo).forEach((g) => g.dispose()); }, [geo]);
+  useEffect(() => () => tex.dispose(), [tex]);
+  // extrusions draw only their sides (group 1); their caps (group 0) stay hidden
+  const hidden = useMemo(() => new THREE.MeshBasicMaterial({ visible: false }), []);
+  const steel = useMemo(() => new THREE.MeshStandardMaterial({ color: "#aeb3ba", metalness: 0.6, roughness: 0.35 }), []);
+  const alu = useMemo(() => new THREE.MeshStandardMaterial({ color: "#2a2d32", roughness: 0.7 }), []);
+  return (
+    <group rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh geometry={geo.top} receiveShadow>
+        <meshStandardMaterial map={tex} roughness={0.92} side={THREE.FrontSide} />
+      </mesh>
+      <mesh geometry={geo.edge} position={[0, 0, -1.2]} material={[hidden, steel]} />
+      <mesh geometry={geo.bedTop} position={[0, 0, -1.25]} receiveShadow>
+        <meshStandardMaterial color="#3a3e45" roughness={0.75} side={THREE.FrontSide} />
+      </mesh>
+      <mesh geometry={geo.bedSide} position={[0, 0, -6.25]} material={[hidden, alu]} />
+    </group>
+  );
 }
 
 export default function Viewport3D(props: Props) {

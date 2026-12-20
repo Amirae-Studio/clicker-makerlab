@@ -69,7 +69,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
   const artMovable = design.shape.id !== "traced";
   const D = (p: Paths) => toSvgD(p);
   const shellColor = design.colors.shell;
-  const lidColor = design.colors.lid;
+  const lidColor = model.lidColor;
   const unit = vb.w / 400;
 
   return (

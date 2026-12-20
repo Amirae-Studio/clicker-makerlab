@@ -57,7 +57,8 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
       {id === "traced" ? (
         <Section title="Hug settings">
           {!art && <Note>Add a picture in the Picture tab (top icon) — the outline will wrap around it.</Note>}
-          <Slider label="Border" unit="mm" min={0.8} max={8} step={0.1} value={s.border} onChange={(v) => up({ border: v })} tip="Space between the artwork and the edge" />
+          <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
+            tip={<>Space between the picture and the edge of the button top. At 0 the picture runs right to the edge.{d.fit.guide && !d.shell.skirt && <> The shell&apos;s rim still shows around the top while <b>Inner wall</b> is on (Fit); turn it off, or turn on <b>Cover skirt</b> (Wall), to hide it.</>}</>} />
           <Slider label="Smoothness" min={0} max={6} step={1} value={s.smooth} onChange={(v) => up({ smooth: v })} />
           <Slider label="Turn artwork" unit="°" min={-180} max={180} step={1} value={s.artRot} onChange={(v) => up({ artRot: v })} />
         </Section>
@@ -71,15 +72,44 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
           <Slider label="Stretch" min={0.6} max={1.6} step={0.01} value={s.stretch} onChange={(v) => up({ stretch: v })} format={(v) => `${v.toFixed(2)}×`} />
         </Section>
       )}
-      {id !== "traced" && art && (
-        <Section title="Artwork placement" hint="Or drag it in the Flat view.">
-          <Slider label="Artwork size" min={0.2} max={1.6} step={0.01} value={s.artScale} onChange={(v) => up({ artScale: v })} format={(v) => `${Math.round(v * 100)}%`} />
-          <Slider label="Left / right" unit="mm" min={-30} max={30} step={0.1} value={s.artX} onChange={(v) => up({ artX: v })} />
-          <Slider label="Down / up" unit="mm" min={-30} max={30} step={0.1} value={s.artY} onChange={(v) => up({ artY: v })} />
-          <Slider label="Turn" unit="°" min={-180} max={180} value={s.artRot} onChange={(v) => up({ artRot: v })} />
-        </Section>
-      )}
     </>
+  );
+}
+
+/** Where the picture sits on the top. Lives in the Picture panel; hug shapes follow the art, so it is hidden for them. */
+export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
+  const up = useUpd(set, "shape");
+  const s = d.shape;
+  if (!art) return null;
+  if (s.id === "traced") {
+    // to the edge: no inner wall, so the button top is the whole outline and no shell rim shows around the picture
+    const edge = !d.fit.guide && !d.shell.skirt;
+    const base = model?.regions.some((r) => r.base) ? model.lidColor : null;
+    return (
+      <Section title="Top">
+        <Toggle label="Picture is the top" checked={d.relief.base}
+          onChange={(v) => set((dd) => ({ ...dd, relief: { ...dd.relief, base: v } }))}
+          tip="The picture's main colour becomes the button top itself, so the emoji is the clicker instead of a picture stuck on a plain plate. The other colours stay raised on it." />
+        {base && d.colors.shell !== base && (
+          <Btn className="w-full" onClick={() => set((dd) => ({ ...dd, colors: { ...dd.colors, shell: base } }))}>
+            <span className="h-3.5 w-3.5 rounded-full border border-black/15" style={{ background: base }} /> Shell in the same colour
+          </Btn>
+        )}
+        <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
+          tip="Space between the picture and the edge of the button top. At 0 the picture runs right to the edge." />
+        <Toggle label="Picture to the very edge" checked={edge}
+          onChange={(v) => set((dd) => ({ ...dd, fit: { ...dd.fit, guide: !v }, shell: { ...dd.shell, skirt: v ? false : dd.shell.skirt } }))}
+          tip={<>Hides the shell&apos;s rim around the button top, so you only see the picture and the border. This turns off the <b>Inner wall</b> (Fit), so the button can wobble a little more.</>} />
+      </Section>
+    );
+  }
+  return (
+    <Section title="Artwork placement">
+      <Slider label="Artwork size" min={0.2} max={1.6} step={0.01} value={s.artScale} onChange={(v) => up({ artScale: v })} format={(v) => `${Math.round(v * 100)}%`} />
+      <Slider label="Left / right" unit="mm" min={-30} max={30} step={0.1} value={s.artX} onChange={(v) => up({ artX: v })} />
+      <Slider label="Down / up" unit="mm" min={-30} max={30} step={0.1} value={s.artY} onChange={(v) => up({ artY: v })} />
+      <Slider label="Turn" unit="°" min={-180} max={180} value={s.artRot} onChange={(v) => up({ artRot: v })} />
+    </Section>
   );
 }
 
@@ -255,10 +285,14 @@ export function ShellPanel({ d, set, art }: PanelProps) {
           tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
         <Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." />
         <Toggle label="Accent band" checked={s.band} onChange={(v) => up({ band: v })}
-          tip={<><Sketch kind="band" />A ring of a <b>second colour</b> at the top of the shell, like a stripe. Pick its colour in Palette. Needs a multi-colour printer (or a filament swap).</>} />
+          tip={<><Sketch kind="band" />A ring of a <b>second colour</b> at the top of the shell, like a stripe. Pick its colour below or in Palette. Needs a multi-colour printer (or a filament swap).</>} />
         {s.band && <Slider label="Band height" unit="mm" min={1} max={8} step={0.2} def={3} value={s.bandHeight} onChange={(v) => up({ bandHeight: v })} />}
         <Toggle label="Cover skirt" checked={s.skirt} onChange={(v) => up({ skirt: v })}
           tip={<><Sketch kind="skirt" />The button gets a <b>lip that hangs down over the shell</b>, so you don&apos;t see the gap (and the switch) between the button and the shell. The button becomes a little wider than the shell.</>} />
+      </Section>
+      <Section title="Colours">
+        <ColorPick label="Shell" value={d.colors.shell} onChange={(v) => set((dd) => ({ ...dd, colors: { ...dd.colors, shell: v } }))} />
+        {s.band && <ColorPick label="Accent band" value={d.colors.band} onChange={(v) => set((dd) => ({ ...dd, colors: { ...dd.colors, band: v } }))} />}
       </Section>
     </>
   );
@@ -290,13 +324,13 @@ export function PalettePanel({ d, set }: PanelProps) {
       </Section>
       <Section title="Part colours">
         <ColorPick label="Shell" value={c.shell} onChange={(v) => up({ shell: v })} />
-        <ColorPick label="Button top" value={c.lid} onChange={(v) => up({ lid: v })} />
+        <ColorPick label="Top" value={c.lid} onChange={(v) => up({ lid: v })} />
         <ColorPick label="Accent band" value={c.band} onChange={(v) => up({ band: v })} />
         <ColorPick label="Keychain loop" value={c.charm} onChange={(v) => up({ charm: v })} />
         <ColorPick label="Keycap" value={c.cap} onChange={(v) => up({ cap: v })} />
         <ColorPick label="Switch stem (preview)" value={c.stem} onChange={(v) => up({ stem: v })} />
         <div className="flex items-center gap-2">
-          <div className="flex-1"><ColorPick label="Print bed (preview)" value={c.plate === "auto" ? "#e6e6e3" : c.plate} onChange={(v) => up({ plate: v })} /></div>
+          <div className="flex-1"><ColorPick label="Print bed (preview)" value={c.plate === "auto" ? "#2b2e34" : c.plate} onChange={(v) => up({ plate: v })} /></div>
           <Btn variant={c.plate === "auto" ? "primary" : "outline"} onClick={() => up({ plate: "auto" })} title="Match light / dark mode">Auto</Btn>
         </div>
         <p className="text-xs text-muted">Artwork colours are edited in the Picture tab (top icon on the left).</p>
@@ -312,8 +346,9 @@ const STYLES: { id: ReliefStyle; label: string; hint: string; bars: number[] }[]
   { id: "pop", label: "Puffy", hint: "Tall and rounded", bars: [10, 10, 10, 10] },
   { id: "inlay", label: "Flush", hint: "Colours level with the top", bars: [2, 2, 2, 2] },
 ];
-export function DepthPanel({ d, set }: PanelProps) {
+export function DepthPanel({ d, set, model }: PanelProps) {
   const up = useUpd(set, "relief");
+  const upC = useUpd(set, "colors");
   const r = d.relief;
   return (
     <>
@@ -329,7 +364,10 @@ export function DepthPanel({ d, set }: PanelProps) {
         {r.style !== "inlay" && <Slider label="Raise height" unit="mm" min={0.2} max={3} step={0.05} value={r.height} onChange={(v) => up({ height: v })} />}
         {r.style === "steps" && <Slider label="Step per colour" unit="mm" min={0} max={1.2} step={0.05} value={r.step} onChange={(v) => up({ step: v })} />}
       </Section>
-      <Section title="Button top">
+      <Section title="Top">
+        {model?.regions.some((r) => r.base)
+          ? <Note>The top is the picture&apos;s own colour. Turn off <b>Picture is the top</b> in Picture to choose another.</Note>
+          : <ColorPick label="Top colour" value={d.colors.lid} onChange={(v) => upC({ lid: v })} />}
         <Slider label="Top thickness" unit="mm" min={1.6} max={8} step={0.1} value={r.lid} onChange={(v) => up({ lid: v })} />
         <Slider label="Edge rounding" unit="mm" min={0} max={2} step={0.05} value={r.bevel} onChange={(v) => up({ bevel: v })} />
         <Slider label="Keep art away from edge" unit="mm" min={0} max={4} step={0.1} value={r.inset} onChange={(v) => up({ inset: v })} />
@@ -487,12 +525,12 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
       <rect x="49" y={Y(shellH)} width="92" height={(shellH - d.under.floor) * k} fill="var(--sunk)" />
       <rect x={95 - sk.w / 2} y={Y(sk.top)} width={sk.w} height={(sk.top - sk.bot) * k} rx="2" fill="#cfc8bb" />
       <rect x="77" y={Y(sk.house)} width="36" height={(sk.house - sk.plate) * k} rx="2" fill="#26262c" />
-      <rect x={dome ? 82 : 87} y={Y(capZ + capH)} width={dome ? 26 : 16} height={capH * k} rx="3" fill={dome && !d.fit.fuse ? "#fdfcf8" : d.colors.lid} stroke="#0003" />
+      <rect x={dome ? 82 : 87} y={Y(capZ + capH)} width={dome ? 26 : 16} height={capH * k} rx="3" fill={dome && !d.fit.fuse ? "#fdfcf8" : model.lidColor} stroke="#0003" />
       {inset && <>
-        <rect x="51" y={Y(lidZ)} width="5" height={gh * k} fill={d.colors.lid} />
-        <rect x="134" y={Y(lidZ)} width="5" height={gh * k} fill={d.colors.lid} />
+        <rect x="51" y={Y(lidZ)} width="5" height={gh * k} fill={model.lidColor} />
+        <rect x="134" y={Y(lidZ)} width="5" height={gh * k} fill={model.lidColor} />
       </>}
-      <rect x={inset ? 51 : 36} y={Y(lidZ + lidT)} width={inset ? 88 : 118} height={lidT * k} rx="3" fill={d.colors.lid} />
+      <rect x={inset ? 51 : 36} y={Y(lidZ + lidT)} width={inset ? 88 : 118} height={lidT * k} rx="3" fill={model.lidColor} />
       <path d={`M164 ${Y(lidZ)}V${Y(shellH)}M160 ${Y(lidZ)}h8M160 ${Y(shellH)}h8`} stroke="var(--accent)" strokeWidth="2" />
       {labels.map((l) => (
         <g key={l.t}>

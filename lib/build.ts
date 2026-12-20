@@ -14,12 +14,18 @@ import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
 export type Stage = "shell" | "lid" | "cap" | "switch";
 export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean }
-export interface Region { idx: number; color: string; paths: Paths; z: number; h: number; /** index into art.pieces when this is a single edited piece */ piece?: number }
+export interface Region {
+  idx: number; color: string; paths: Paths; z: number; h: number;
+  /** index into art.pieces when this is a single edited piece */ piece?: number;
+  /** the picture's main colour, printed as the button top itself rather than as a raised layer */ base?: boolean;
+}
 export interface Model {
   parts: Part[];
   outline: Paths;      // footprint of the shell
   lidOutline: Paths;   // footprint of the button top
   cavity: Paths;
+  /** colour of the button top: the picture's main colour when it forms the top */
+  lidColor: string;
   regions: Region[];   // artwork colours on the lid (2D preview uses these)
   texts: { id: string; paths: Paths; halo: Paths; color: string; haloColor: string; surface: TextItem["surface"] }[];
   mech: [number, number];
@@ -83,9 +89,10 @@ export function mmToArt(m: number[], X: number, Y: number): [number, number] {
 }
 
 // A guided lid sits inside the wall. Leave the requested border on the lid
-// itself, so small Twemoji details at the silhouette aren't clipped away.
-function tracedBorder(art: Artwork | null, d: Design) {
-  const inset = art?.twemoji && d.fit.guide && !d.shell.skirt ? d.shell.wall + d.fit.skirtGap : 0;
+// itself, so the edges of the picture aren't clipped away by the wall.
+// The border is the space between the picture and the edge of the button top.
+function tracedBorder(_art: Artwork | null, d: Design) {
+  const inset = d.fit.guide && !d.shell.skirt ? d.shell.wall + d.fit.skirtGap : 0;
   return d.shape.border + inset;
 }
 
@@ -205,15 +212,24 @@ export function buildModel(inp: BuildInput): Model {
 
   /* ---------- silhouette ---------- */
   let outline: Paths;
+  // the button top of a hug shape: the picture's own outline plus the border, notches and all
+  let lidShape: Paths | null = null;
   if (d.shape.lock && lockedOutline) outline = lockedOutline;
   else if (d.shape.id === "traced") {
     if (artGeo) {
-      const border = tracedBorder(art, d);
-      let o = offset(artGeo.silhouette, border);
-      o = connect(o, Math.max(3, border * 1.6));
-      o = smoothPaths(solid(o), 0.5, Math.round(d.shape.smooth * 3));
-      o = tidy(o, 1.2);
-      outline = solid(o);
+      const border = d.shape.border, inset = tracedBorder(art, d) - border;
+      let t = offset(artGeo.silhouette, border);
+      t = connect(t, Math.max(1.6, border * 1.6));
+      t = smoothPaths(solid(tidy(t, 0.3)), 0.4, Math.round(d.shape.smooth));
+      lidShape = solid(t);
+      if (inset > 0) {
+        // the shell wraps round the top; only the shell is smoothed and rounded
+        let o = offset(lidShape, inset);
+        o = connect(o, Math.max(3, (border + inset) * 1.6));
+        o = smoothPaths(solid(o), 0.5, Math.round(d.shape.smooth * 3));
+        o = tidy(o, 1.2);
+        outline = solid(union(o, offset(lidShape, inset)));
+      } else outline = lidShape;
     } else outline = circle(0, 0, d.shape.size / 2, 128);
   } else {
     outline = solid(shapePaths(d.shape.id, d.shape.size, d.shape));
@@ -309,12 +325,15 @@ export function buildModel(inp: BuildInput): Model {
         const support = offset(foot(mech), wall + room + 0.5);
         outline = solid(connect(union(outline, support), 2 * (wall + room + 1)));
         cavity = solid(offset(outline, -wall));
+        // the top grows the same centre: the whole outline when it is the top, else what fits inside the wall
+        if (lidShape) lidShape = tracedBorder(art, d) === d.shape.border ? outline : solid(union(lidShape, offset(support, -(wall + d.fit.skirtGap))));
         ob = bounds(outline)!;
         notes.push("Added a wider centre so the switch fits under this emoji.");
       } else if (hit) {
         for (let i = 0; i < 4; i++) { const mid = (lo + hi) / 2, r = at(mid); if (r.s) { hi = mid; hit = r; } else lo = mid; }
         grown = hi;
         outline = hit.o; cavity = hit.cav; mech = hit.s!.m; mechA = hit.s!.a; ob = bounds(outline)!;
+        if (lidShape) lidShape = scaleAbout(lidShape, grown, cx, cy);
         if (artGeo) artGeo = {
           silhouette: scaleAbout(artGeo.silhouette, grown, cx, cy),
           regions: artGeo.regions.map((r) => ({ ...r, paths: scaleAbout(r.paths, grown, cx, cy) })),
@@ -337,10 +356,14 @@ export function buildModel(inp: BuildInput): Model {
   const texDepth = d.shell.texture === "smooth" ? 0 : d.shell.depth;
 
   /* ---------- lid footprint ---------- */
-  let lidOutline = outline;
+  let lidOutline = lidShape ?? outline;
   if (d.shell.skirt) lidOutline = solid(offset(outline, d.fit.skirtGap + texDepth + 1.6));
-  // with the inner wall, the whole top is exactly the wall's size and sinks into the base: nothing sticks out
-  else if (d.fit.guide) lidOutline = solid(offset(cavity, -d.fit.skirtGap));
+  // with the inner wall, the whole top sinks into the base: nothing sticks out. A hug shape's top keeps
+  // the picture's exact outline (the wall wraps round it); others are exactly the wall's size.
+  else if (d.fit.guide) {
+    const room = solid(offset(cavity, -d.fit.skirtGap));
+    lidOutline = lidShape ? solid(intersect(lidShape, room)) : room;
+  }
 
   /* ---------- text polygons ---------- */
   const textGeo: Model["texts"] = [];
@@ -358,9 +381,21 @@ export function buildModel(inp: BuildInput): Model {
 
   /* ---------- artwork regions on the lid ---------- */
   const regions: Region[] = [];
-  const round = Math.min(d.relief.bevel, lidT * 0.6); // top edge rounding of the button top
+  // top edge rounding of the button top; a thin border around a traced picture rounds less, so the picture isn't trimmed
+  const lidMargin = d.shape.id === "traced" && !d.shape.lock && artGeo
+    ? d.shape.border + (d.shell.skirt ? d.fit.skirtGap + texDepth + 1.6 : 0) : Infinity;
+  const round = Math.min(d.relief.bevel, lidT * 0.6, Math.max(0, lidMargin - 0.05));
   const artClip = offset(lidOutline, -Math.max(0, d.relief.inset, round > 0.05 ? round + 0.05 : 0));
   const artTop = lidZ + lidT;
+  // With a hug shape the picture's main colour can be the top itself, so the emoji *is* the button
+  // instead of a picture stuck on a plain plate. Only a colour that covers a good part of the picture counts.
+  let baseIdx = -1;
+  if (artGeo && art && d.relief.base && d.shape.id === "traced") {
+    const whole = area(artGeo.silhouette);
+    let best = 0;
+    for (const r of artGeo.regions) { const a = area(r.paths); if (a > best) { best = a; baseIdx = r.idx; } }
+    if (best < whole * 0.3) baseIdx = -1;
+  }
   if (artGeo && art) {
     const edits = art.pieces ?? [];
     artGeo.regions.forEach((r, i) => {
@@ -372,7 +407,8 @@ export function buildModel(inp: BuildInput): Model {
       h += art.lift[r.idx] ?? 0;
       const color = colorOf(art, r.idx);
       const mine = edits.map((e, n) => ({ e, n })).filter((x) => x.e.idx === r.idx);
-      if (!mine.length) { regions.push({ idx: r.idx, color, paths: p, z: artTop, h }); return; }
+      const base = r.idx === baseIdx || undefined;
+      if (!mine.length) { regions.push({ idx: r.idx, color, paths: p, z: artTop, h, base }); return; }
       // single pieces that were edited are cut out and built on their own
       const rest: Paths = [];
       for (const isl of islands(p)) {
@@ -382,12 +418,12 @@ export function buildModel(inp: BuildInput): Model {
         if (hit.e.hide) continue;
         regions.push({ idx: r.idx, piece: hit.n, color: hit.e.color ?? color, paths: isl, z: artTop, h: h + (hit.e.lift ?? 0) });
       }
-      if (rest.length) regions.push({ idx: r.idx, color, paths: rest, z: artTop, h });
+      if (rest.length) regions.push({ idx: r.idx, color, paths: rest, z: artTop, h, base });
     });
   }
 
   /* ---------- lid ---------- */
-  const lidColor = d.colors.lid;
+  const lidColor = baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.colors.lid;
   const inlayD = Math.min(0.8, lidT - 0.8);
   if (d.relief.style === "inlay" && regions.length) {
     // flush: one smoothly rounded top; the colours are set into it level with the top surface.
@@ -402,6 +438,7 @@ export function buildModel(inp: BuildInput): Model {
   }
   const flush = d.relief.style === "inlay";
   for (const r of regions) {
+    if (r.base) continue; // already there: it is the top
     // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
     const extra = r.h - (flush ? inlayD + 0.02 : 0);
     const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
@@ -552,7 +589,7 @@ export function buildModel(inp: BuildInput): Model {
   const ab = bounds(all) ?? ob;
   const topZ = parts.reduce((m, p) => { p.geo.computeBoundingBox(); return Math.max(m, p.geo.boundingBox!.max.z); }, 0);
   return {
-    parts, outline, lidOutline, cavity, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, artMap: artGeo?.map ?? null,
+    parts, outline, lidOutline, cavity, lidColor, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, artMap: artGeo?.map ?? null,
     dims: { shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
   };
 }

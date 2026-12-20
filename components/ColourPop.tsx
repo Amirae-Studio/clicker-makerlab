@@ -48,7 +48,7 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
           {!n && <span className="absolute inset-0 rounded-xl border border-dashed border-line-2" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{n === 1 ? "This piece" : `${n} pieces`}</div>
+          <div className="text-[13px] font-bold text-ink">{n === 1 ? "This piece" : `${n} pieces`}</div>
           <div className="font-mono text-[11px] uppercase text-muted">{!n ? "click pieces to add them" : same ? cur : "mixed colours"}</div>
         </div>
         <button type="button" onClick={onClose} title="Close" className="grid size-7 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>

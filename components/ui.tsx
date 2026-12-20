@@ -6,14 +6,12 @@ import { SWATCHES } from "@/lib/types";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
-export function Section({ title, hint, children, action }: { title: string; hint?: ReactNode; children: ReactNode; action?: ReactNode }) {
+/** A titled group of controls. `hint` is accepted for older call sites but not shown: panels stay short. */
+export function Section({ title, children, action }: { title: string; hint?: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="border-b border-line px-4 py-4 last:border-b-0">
-      <div className="mb-3.5 flex items-start justify-between gap-2">
-        <div>
-          <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{title}</h3>
-          {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
-        </div>
+      <div className="mb-3 flex min-h-7 items-center justify-between gap-2">
+        <h3 className="text-[13.5px] font-bold text-ink">{title}</h3>
         {action}
       </div>
       <div className="space-y-3">{children}</div>
@@ -225,7 +223,7 @@ export function Btn({ children, onClick, variant = "soft", className, title, dis
       type="button" onClick={onClick} title={title} disabled={disabled}
       className={cx(
         "inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
-        variant === "primary" && "bg-accent text-white shadow-[0_6px_16px_-8px_rgb(255_90_46/0.9)] hover:brightness-105",
+        variant === "primary" && "bg-accent text-white shadow-[0_6px_16px_-8px_color-mix(in_srgb,var(--accent)_90%,transparent)] hover:brightness-105",
         variant === "grape" && "bg-grape text-white hover:brightness-110",
         variant === "soft" && "bg-sunk text-ink hover:bg-line",
         variant === "ghost" && "text-ink-2 hover:bg-sunk",

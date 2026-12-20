@@ -168,6 +168,8 @@ export function stroke(pts: [number, number][], w: number): Paths {
 /** Bridge separate islands onto the biggest one so the part is a single piece. */
 export function connect(a: Paths, w: number): Paths {
   for (let guard = 0; guard < 30; guard++) {
+    // offsets and unions can leave empty contours behind; they are not islands to join
+    a = a.filter((p) => p.length >= 3);
     const outers = a.filter(isOuter).sort((p, q) => Math.abs(C.Clipper.Area(q)) - Math.abs(C.Clipper.Area(p)));
     if (outers.length <= 1) return a;
     const pick = <T,>(p: T[], n = 160) => { const st = Math.max(1, Math.ceil(p.length / n)); return p.filter((_, i) => i % st === 0); };

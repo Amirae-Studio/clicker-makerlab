@@ -87,7 +87,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer 
           {SOURCES.map((s) => (
             <button key={s.id} type="button" onClick={() => setSrc(s.id)}
               className={cx("flex flex-col items-center gap-1 rounded-xl border py-2 text-[10px] font-semibold transition",
-                src === s.id ? "border-accent bg-accent text-white shadow-[0_6px_14px_-8px_rgb(255_90_46/0.9)]" : "border-line bg-panel text-ink-2 hover:border-line-2")}>
+                src === s.id ? "border-accent bg-accent text-white shadow-[0_6px_14px_-8px_color-mix(in_srgb,var(--accent)_90%,transparent)]" : "border-line bg-panel text-ink-2 hover:border-line-2")}>
               {s.icon}{s.label}
             </button>
           ))}

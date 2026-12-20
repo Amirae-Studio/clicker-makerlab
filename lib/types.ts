@@ -76,7 +76,9 @@ export interface Design {
     custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number };
   };
   colors: { shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string };
-  relief: { style: ReliefStyle; height: number; step: number; lid: number; bevel: number; inset: number };
+  relief: { style: ReliefStyle; height: number; step: number; lid: number; bevel: number; inset: number;
+    /** the picture's main colour becomes the button top itself (hug shapes only) */
+    base: boolean };
   mech: { kind: Mechanism; auto: boolean; x: number; y: number };
   charm: { on: boolean; angle: number; ring: number; hole: number; thick: number; lift: number };
   under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
@@ -87,14 +89,14 @@ export interface Design {
 export const uid = () => Math.random().toString(36).slice(2, 9);
 
 export const DEFAULT_DESIGN: Design = {
-  shape: { id: "traced", size: 42, lock: false, border: 2.6, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
+  shape: { id: "traced", size: 42, lock: false, border: 1.2, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
   texts: [],
   shell: {
     texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, band: false, bandHeight: 3, skirt: false,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
   },
   colors: { shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto" },
-  relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0 },
+  relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0, base: true },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
   under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2 },

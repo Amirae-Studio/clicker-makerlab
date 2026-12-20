@@ -3,49 +3,60 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f5f5f4;
-  --panel: #ffffff;
-  --panel-2: #fafafa;
-  --sunk: #f3f3f2;
-  --ink: #17171a;
-  --ink-2: #4b4b53;
-  --muted: #8b8b94;
-  --line: #ececea;
-  --line-2: #dfdfdc;
-  --accent: #ff5a2e;
-  --accent-2: #ff8a3d;
-  --accent-soft: #fff1ec;
-  --grape: #7c5cff;
-  --grape-soft: #f1edff;
-  --mint: #14b88a;
-  --viewport: #f2f2f0;
-  --sl-bg: #f1f1ef;
-  --sl-fill: #e2e2df;
-  --sl-tick: #c3c3bf;
-  --sl-thumb: #17171a;
-  --shadow: 0 1px 2px rgb(23 23 26 / 0.04), 0 10px 28px -14px rgb(23 23 26 / 0.18);
+  --bg: #f8ecf1;
+  --panel: #fffafc;
+  --panel-2: #fdf5f8;
+  --sunk: #f3dfe8;
+  --ink: #3a2433;
+  --ink-2: #6b4f5d;
+  --muted: #9a7d8b;
+  --line: #f0dbe4;
+  --line-2: #e3c6d2;
+  --accent: #d6336c;
+  --accent-2: #e8558a;
+  --accent-deep: #a61e4d;
+  --accent-soft: #fbe0ea;
+  --grape: #8b5cf6;
+  --grape-soft: #efe8ff;
+  --mint: #2e9e6b;
+  --viewport: #f4e4eb;
+  --sl-bg: #f6e7ee;
+  --sl-fill: #ecd3df;
+  --sl-tick: #d1aebd;
+  --sl-thumb: #3a2433;
+  /* keycaps on the tool rail */
+  --cap: #fffafc;
+  --cap-top: #ffffff;
+  --cap-skirt: #e6c9d5;
+  --cap-edge: #d4b0bf;
+  --shadow: 0 1px 2px rgb(58 36 51 / 0.05), 0 12px 30px -16px rgb(58 36 51 / 0.3);
 }
 .dark {
-  --bg: #0b0b0d;
-  --panel: #141417;
-  --panel-2: #18181c;
-  --sunk: #1d1d21;
-  --ink: #f4f4f6;
-  --ink-2: #c4c4cc;
-  --muted: #85858f;
-  --line: #24242a;
-  --line-2: #303037;
-  --accent: #ff6a3d;
-  --accent-2: #ff9a4d;
-  --accent-soft: #2a1a14;
-  --grape: #9b85ff;
-  --grape-soft: #221d36;
-  --viewport: #101013;
-  --sl-bg: #222226;
-  --sl-fill: #34343a;
-  --sl-tick: #55555d;
+  --bg: #1d1419;
+  --panel: #271b22;
+  --panel-2: #2c1f27;
+  --sunk: #33242c;
+  --ink: #f7e9ef;
+  --ink-2: #c9adba;
+  --muted: #957a87;
+  --line: #3a2a33;
+  --line-2: #4a3640;
+  --accent: #f06595;
+  --accent-2: #f78fb3;
+  --accent-deep: #c2255c;
+  --accent-soft: #3a1f2c;
+  --grape: #a78bfa;
+  --grape-soft: #2a2140;
+  --viewport: #20161c;
+  --sl-bg: #30222a;
+  --sl-fill: #3e2d36;
+  --sl-tick: #5e4753;
   --sl-thumb: #ffffff;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 28px -14px rgb(0 0 0 / 0.7);
+  --cap: #3a2a33;
+  --cap-top: #46333d;
+  --cap-skirt: #170f13;
+  --cap-edge: #0d080b;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 12px 30px -14px rgb(0 0 0 / 0.75);
 }
 
 @theme inline {
@@ -61,12 +72,13 @@
   --color-accent: var(--accent);
   --color-accent-2: var(--accent-2);
   --color-accent-soft: var(--accent-soft);
+  --color-accent-deep: var(--accent-deep);
   --color-grape: var(--grape);
   --color-grape-soft: var(--grape-soft);
   --color-mint: var(--mint);
   --color-viewport: var(--viewport);
-  --font-sans: var(--font-jakarta), system-ui, sans-serif;
-  --font-display: var(--font-fredoka), var(--font-jakarta), sans-serif;
+  --font-sans: var(--font-body), system-ui, sans-serif;
+  --font-display: var(--font-fredoka), var(--font-body), sans-serif;
   --shadow-soft: var(--shadow);
 }
 
@@ -74,7 +86,7 @@ html, body { height: 100%; }
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: var(--font-jakarta), system-ui, sans-serif;
+  font-family: var(--font-body), system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -96,11 +108,11 @@ body {
   border-radius: 999px;
   background: #fff;
   border: 2.5px solid var(--accent);
-  box-shadow: 0 2px 6px rgb(255 90 60 / 0.35);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--accent) 35%, transparent);
   transition: transform 0.15s, box-shadow 0.15s;
 }
 .range:hover::-webkit-slider-thumb { transform: scale(1.12); }
-.range:active::-webkit-slider-thumb { transform: scale(1.2); box-shadow: 0 0 0 6px rgb(255 90 60 / 0.15); }
+.range:active::-webkit-slider-thumb { transform: scale(1.2); box-shadow: 0 0 0 6px color-mix(in srgb, var(--accent) 15%, transparent); }
 .range::-moz-range-thumb {
   width: 15px;
   height: 15px;
@@ -142,3 +154,53 @@ body {
 .build-chip { opacity: 0; animation: chip-in .2s ease .35s forwards; }
 .build-chip.now { animation-delay: 0s; }
 @keyframes chip-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* ---------- Clicker Labs: keycaps ---------- */
+/* tool rail keys: a skirt underneath and a dished cap on top that goes down when pressed */
+.key {
+  position: relative; width: 44px; height: 44px; flex: none; border-radius: 11px;
+  background: var(--cap-skirt); color: var(--ink-2);
+  box-shadow: 0 1px 0 var(--cap-edge), 0 4px 8px -6px rgb(0 0 0 / 0.45);
+  transition: transform 0.07s;
+}
+.key > .cap {
+  position: absolute; inset: 0 0 5px 0; display: grid; place-items: center; border-radius: 10px;
+  background: linear-gradient(180deg, var(--cap-top), var(--cap));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.04);
+  transition: inset 0.07s, background 0.15s;
+}
+.key > .cap::before {
+  content: ""; position: absolute; inset: 5px 6px 6px; border-radius: 7px; pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 20%, rgb(255 255 255 / 0.55), transparent 60%);
+}
+.key:hover { color: var(--ink); }
+.key:active { transform: translateY(1px); }
+.key:active > .cap, .key[aria-pressed="true"] > .cap { inset: 3px 0 2px 0; }
+.key[aria-pressed="true"] { background: var(--accent-deep); color: #fff; }
+.key[aria-pressed="true"] > .cap { background: linear-gradient(180deg, var(--accent-2), var(--accent)); }
+.key[aria-pressed="true"] > .cap::before { background: radial-gradient(120% 90% at 50% 20%, rgb(255 255 255 / 0.25), transparent 60%); }
+
+/* the export key: a wide accent keycap */
+.export-key {
+  display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 16px 4px; border-radius: 11px;
+  background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: #fff; font-size: 13px; font-weight: 700;
+  box-shadow: inset 0 -4px 0 var(--accent-deep), inset 0 1px 0 rgb(255 255 255 / 0.25), 0 6px 14px -8px color-mix(in srgb, var(--accent) 90%, transparent);
+  transition: transform 0.07s, box-shadow 0.07s;
+}
+.export-key:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 -1px 0 var(--accent-deep), 0 2px 4px -2px color-mix(in srgb, var(--accent) 80%, transparent); }
+.export-key:disabled { opacity: 0.5; cursor: default; }
+
+/* filament spool chip */
+.spool {
+  width: 34px; height: 34px; border-radius: 999px; position: relative; box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.15);
+  background: repeating-radial-gradient(circle, var(--c) 0 2px, color-mix(in srgb, var(--c) 82%, #000) 2px 3px);
+}
+.spool::after { content: ""; position: absolute; inset: 12px; border-radius: 999px; background: var(--panel); box-shadow: 0 0 0 2px var(--line-2); }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* the rail only scrolls when the window is too short for every key (tooltips would be clipped otherwise) */
+@media (max-height: 760px) { .rail { overflow-y: auto; } }
