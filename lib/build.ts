@@ -5,7 +5,7 @@ import {
   mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
   translate, union, toPts, islands, sliceMesh,
 } from "./geom";
-import { buildShell, type TileSampler } from "./shell";
+import { buildShell, bottomRadius, type TileSampler } from "./shell";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
 import { colorOf, visibleLayers } from "./colors";
@@ -116,14 +116,33 @@ export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
     return [X * cs - Y * sn + ox, X * sn + Y * cs + oy];
   };
   const mm = px.map((l) => ({ idx: l.idx, p: transform(l.p, f) }));
-  const regions = mm.map((l, i) => ({ idx: l.idx, paths: !cutout && i < mm.length - 1 ? subtract(l.p, mm[i + 1].p) : l.p }))
+  const raw = mm.map((l, i) => ({ idx: l.idx, paths: !cutout && i < mm.length - 1 ? subtract(l.p, mm[i + 1].p) : l.p }));
+  let regions = raw
     .map((r0) => {
       const cleaned = tidy(r0.paths, 0.12);
       // Rounding a concave corner must not expand it into a neighbouring fill.
       return { ...r0, paths: cutout ? intersect(cleaned, r0.paths) : cleaned };
     })
     .filter((r0) => area(r0.paths) > 0.05);
-  return { regions, silhouette: cutout ? transform(sil0, f) : mm[0].p, map: [b.cx, b.cy, k, cs, sn, ox, oy, 1, 0, 0] };
+  let silhouette = cutout ? transform(sil0, f) : mm[0].p;
+  // Remove background: only the background colour's pieces that reach the picture's edge go. The same
+  // colour enclosed by the picture (the white of an eye, a highlight) stays.
+  const bg = art.dropBg && art.borderLabel >= 0 ? art.mapping[art.borderLabel] : -1;
+  const bgRaw = bg >= 0 ? raw.find((r0) => r0.idx === bg) : undefined;
+  if (bgRaw) {
+    const e = Math.max(b.w, b.h) * 0.012;
+    const frame = transform(subtract(roundRect(b.cx, b.cy, b.w + 2 * e, b.h + 2 * e, 0), roundRect(b.cx, b.cy, b.w - 2 * e, b.h - 2 * e, 0)), f);
+    const edge = islands(bgRaw.paths).filter((isl) => area(intersect(isl, frame)) > 0.01);
+    if (edge.length) {
+      const cut = offset(union(edge.flat()), 0.05);
+      const sil = subtract(silhouette, cut);
+      if (area(sil) > 1) {
+        silhouette = sil;
+        regions = regions.map((r0) => (r0.idx === bg ? { ...r0, paths: subtract(r0.paths, cut) } : r0)).filter((r0) => area(r0.paths) > 0.05);
+      }
+    }
+  }
+  return { regions, silhouette, map: [b.cx, b.cy, k, cs, sn, ox, oy, 1, 0, 0] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -197,11 +216,23 @@ export function buildModel(inp: BuildInput): Model {
   if (artGeo && art?.pieces?.some((e) => e.hide)) {
     let gone: Paths = [];
     for (const e of art.pieces.filter((x) => x.hide)) {
-      const r = artGeo.regions.find((x) => x.idx === e.idx);
+      const r: ArtGeo["regions"][number] | undefined = artGeo.regions.find((x) => x.idx === e.idx);
       if (!r) continue;
       const [mx, my] = artToMm(artGeo.map, e.x, e.y);
       const isl = islands(r.paths).find((q) => inside(q, mx, my));
-      if (isl) gone = union(gone, isl);
+      if (!isl) continue;
+      // a piece inside the picture (a highlight, a spot) is filled with the colour around it, not left as a hole
+      const ring = subtract(offset(isl, 0.4), isl);
+      if (area(subtract(ring, artGeo.silhouette)) < 0.02) {
+        let host = -1, most = 0;
+        artGeo.regions.forEach((o, i) => { if (o !== r) { const a = area(intersect(o.paths, ring)); if (a > most) { most = a; host = i; } } });
+        if (host >= 0) {
+          const fill = offset(isl, 0.05);
+          artGeo = { ...artGeo, regions: artGeo.regions.map((o, i): ArtGeo["regions"][number] => (i === host ? { ...o, paths: union(o.paths, fill) } : o === r ? { ...o, paths: subtract(o.paths, fill) } : o)) };
+          continue;
+        }
+      }
+      gone = union(gone, isl);
     }
     if (gone.length) {
       const cut = offset(gone, 0.05);
@@ -422,6 +453,15 @@ export function buildModel(inp: BuildInput): Model {
     });
   }
 
+  // The main colour is the top, so it normally needn't stand up. But where the picture leaves part of the
+  // top bare (a border, a removed middle), it still rises like the other colours, so its shape reads.
+  let raiseBase = false;
+  if (baseIdx >= 0 && d.relief.style !== "inlay") {
+    const clip = area(artClip);
+    const bare = clip > 0 ? area(subtract(artClip, union(regions.flatMap((r) => r.paths)))) / clip : 0;
+    raiseBase = bare > 0.03;
+  }
+
   /* ---------- lid ---------- */
   const lidColor = baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.colors.lid;
   const inlayD = Math.min(0.8, lidT - 0.8);
@@ -438,7 +478,7 @@ export function buildModel(inp: BuildInput): Model {
   }
   const flush = d.relief.style === "inlay";
   for (const r of regions) {
-    if (r.base) continue; // already there: it is the top
+    if (r.base && !raiseBase) continue; // already there: it is the top
     // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
     const extra = r.h - (flush ? inlayD + 0.02 : 0);
     const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
@@ -529,7 +569,8 @@ export function buildModel(inp: BuildInput): Model {
 
   /* ---------- underside engraving + feet ---------- */
   const under: Paths[] = [];
-  const engraveZone = offset(outline, -1.6);
+  // keep engraving and feet on the flat part of the underside
+  const engraveZone = offset(outline, -Math.max(1.6, bottomRadius(d.shell.softBottom, shellH, wall, d.under.floor) + 0.6));
   const underTexts = textGeo.filter((t) => t.surface === "underside").map((t) => mirrorX(t.paths));
   if (d.under.text.trim()) {
     const f = fonts.get(d.under.font);
@@ -555,7 +596,7 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- shell ---------- */
   const shell = buildShell(outline, {
     height: shellH, wall, floor: d.under.floor, texture: d.shell.texture === "custom" && !tile ? "smooth" : d.shell.texture, depth: d.shell.depth,
-    period: d.shell.period, twist: d.shell.twist, soft: d.shell.soft,
+    period: d.shell.period, twist: d.shell.twist, soft: d.shell.soft, softBottom: d.shell.softBottom,
     band: d.shell.band ? d.shell.bandHeight : 0,
     recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
     tile, rows: d.shell.custom.rows,

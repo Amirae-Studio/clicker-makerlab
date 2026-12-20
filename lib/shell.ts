@@ -67,7 +67,9 @@ export interface ShellOpts {
   depth: number;     // mm the texture stands proud
   period: number;    // mm between repeats
   twist: number;     // swirl turns over the height
-  soft: number;      // radius of the rounded top/bottom edge
+  soft: number;      // radius of the rounded top edge
+  /** radius of the rounded bottom edge (defaults to soft) */
+  softBottom?: number;
   band: number;      // height of a separately coloured top band (0 = none)
   /** polygons cut up into the underside (engraving, feet dimples) */
   recess?: Paths;
@@ -115,6 +117,21 @@ class Mesh {
 
 const snap = (v: number) => Math.round(v * SC) / SC;
 
+/** How far a quarter-round of radius r has come in at height z above where it starts. */
+const roundIn = (r: number, z: number) => (z >= r || r <= 0 ? 0 : r - Math.sqrt(Math.max(0, r * r - (r - z) * (r - z))));
+
+/**
+ * The bottom edge can round much more than the top: below the floor the shell is solid, so the curve only
+ * has to leave enough wall where the hollow starts.
+ */
+export function bottomRadius(want: number, height: number, wall: number, floor: number) {
+  const room = Math.max(0.2, wall - 0.8);
+  let lo = 0, hi = Math.max(0, Math.min(want, height / 2.2));
+  if (roundIn(hi, floor) <= room) return hi;
+  for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (roundIn(m, floor) <= room) lo = m; else hi = m; }
+  return lo;
+}
+
 /**
  * Hollow shell: textured outer wall, smooth inner wall, a floor and an
  * open top. Built as one closed solid (or two stacked solids with a band).
@@ -143,7 +160,8 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     ? Math.max(1, o.rows && o.rows > 0 ? Math.round(o.rows) : Math.round(H / Math.max(1.2, (L / reps0(L, o.period)) * o.tile!.aspect)))
     : Math.max(1, Math.round(H / Math.max(1.2, o.period * 0.9)));
   const r = Math.max(0, Math.min(o.soft, o.wall * 0.7, H / 4));
-  const fadeLen = Math.max(0.9, r + 0.4);
+  const rb = bottomRadius(o.softBottom ?? o.soft, H, o.wall, o.floor);
+  const fadeLen = Math.max(0.9, r + 0.4), fadeB = Math.max(0.9, rb + 0.4);
 
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
@@ -152,20 +170,16 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = 12;
   for (let k = 1; k <= bevelSteps; k++) {
-    const t = r * (1 - Math.cos((k / bevelSteps) * Math.PI / 2));
-    zs.add(snap(t)); zs.add(snap(H - t));
+    const a = 1 - Math.cos((k / bevelSteps) * Math.PI / 2);
+    zs.add(snap(rb * a)); zs.add(snap(H - r * a));
   }
-  if (!varies && o.depth > 0) for (let k = 0; k <= 6; k++) { zs.add(snap((fadeLen * k) / 6)); zs.add(snap(H - (fadeLen * k) / 6)); }
+  if (!varies && o.depth > 0) for (let k = 0; k <= 6; k++) { zs.add(snap((fadeB * k) / 6)); zs.add(snap(H - (fadeLen * k) / 6)); }
   const split = o.band > 0.3 && o.band < H - 2 ? snap(H - o.band) : null;
   if (split !== null) zs.add(split);
   const Z = [...zs].filter((z) => z >= 0 && z <= H).sort((a, b) => a - b);
 
-  const inset = (z: number) => {
-    const d = Math.min(z, H - z);
-    if (d >= r || r <= 0) return 0;
-    return r - Math.sqrt(Math.max(0, r * r - (r - d) * (r - d)));
-  };
-  const fade = (z: number) => sstep(0, fadeLen, z) * sstep(0, fadeLen, H - z);
+  const inset = (z: number) => roundIn(rb, z) + roundIn(r, H - z);
+  const fade = (z: number) => sstep(0, fadeB, z) * sstep(0, fadeLen, H - z);
   const outerAt = (i: number, z: number): V3 => {
     const [x, y] = ring[i], [nx, ny] = nrm[i];
     let d = 0;
@@ -175,7 +189,9 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     return [snap(x + nx * d), snap(y + ny * d), z];
   };
   const outerNormal = (i: number, z: number): V3 => {
-    const nz = r > 0 ? Math.sign(z - H / 2) * Math.max(0, 1 - Math.min(z, H - z) / r) : 0;
+    const nz = z < H / 2
+      ? (rb > 0 ? -Math.max(0, 1 - z / rb) : 0)
+      : (r > 0 ? Math.max(0, 1 - (H - z) / r) : 0);
     const radial = Math.sqrt(Math.max(0, 1 - nz * nz));
     return [nrm[i][0] * radial, nrm[i][1] * radial, nz];
   };

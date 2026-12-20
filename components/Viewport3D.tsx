@@ -4,6 +4,8 @@ import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Model, Part, Stage } from "@/lib/build";
+import { pressDepth } from "@/lib/press";
+import { PlayControls, type ActivePress } from "./PlayControls";
 
 export interface ViewOpts { exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
 
@@ -21,6 +23,7 @@ const textId = (key: string) => (key.startsWith("txt-") ? key.slice(4) : key.sta
 export type Picked = { idx: number; piece: number }[];
 /** what a click on the picture hit: its colour, the edited piece (if any) and the spot in mm */
 export type PickHit = { idx: number; piece?: number; x: number; y: number; add?: boolean };
+
 /* ---------------- focus: which parts a tool edits, and where the camera looks from ---------------- */
 
 type View = {
@@ -35,18 +38,20 @@ const VIEWS = {
   shell: { frame: (_: string, s: Stage) => s === "shell", dir: [0.75, 0.6, 0.85] },
   under: { frame: (_: string, s: Stage) => s === "shell", dir: [0.45, -0.85, 0.6] },
   inside: { frame: (k: string) => k === "socket" || k === "cap", dir: [0.3, 1, 0.55] },
+  /** play: the whole clicker, from a little above, like holding it in your hand */
+  play: { frame: () => true, dir: [-0.3, 0.95, 0.95] },
 } satisfies Record<string, View>;
 type ViewId = keyof typeof VIEWS;
 /** the camera view each tool uses; tools that share a view don't move the camera between them */
 const FOCUS: Record<string, ViewId> = {
-  art: "top", depth: "top", text: "top",
+  art: "top", colors: "top", text: "top",
   shape: "shell", shell: "shell", charm: "shell",
   under: "under",
   switch: "inside", fit: "inside",
 };
 const OVERVIEW: [number, number, number] = [0.42, 0.55, 0.72];
 /** clicking a part in 3D opens the tool that edits it */
-const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "depth", skirt: "depth", riser: "depth" };
+const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "art", skirt: "art", riser: "art" };
 
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
@@ -124,7 +129,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
   };
 }
 
-function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen }: Props) {
+function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { press: React.RefObject<ActivePress | null> }) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
   const parts = useMemo(() => model?.parts ?? [], [model]);
   // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
@@ -159,14 +164,21 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
   const toolView = focus ? FOCUS[focus] : undefined;
   const [held, setHeld] = useState<ViewId | null>(toolView ?? null);
   if (toolView && toolView !== held) setHeld(toolView);
-  const viewKey = toolView ?? held;
+  const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
   const frame = (p: Part) => !!view?.frame(p.key, p.stage);
-  const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={onOpen} />;
+  // while playing, a click presses the button instead of picking or opening things
+  const open = play ? undefined : onOpen;
+  const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
+  const moving = useRef<THREE.Group>(null);
+  const travel = model ? THREE.MathUtils.clamp(model.dims.lidZ - model.dims.shellH, 0, 4) : 0;
+  useFrame(() => {
+    if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : 0;
+  });
   return (
     <>
       <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
-      <CameraRig root={root} size={size} dir={view?.dir ?? OVERVIEW} focusKey={`${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} closeUp={!!view} />
+      <CameraRig root={root} size={size} dir={view?.dir ?? OVERVIEW} focusKey={`${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} framing={play ? "play" : view ? "tool" : "overview"} />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
@@ -174,7 +186,7 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
       <directionalLight position={[40, -120, 60]} intensity={0.9} />
 
       {/* print bed: a removable textured sheet on a heatbed */}
-      <group position={[0, -0.01, 0]} onPointerDown={() => { onSelect(null); onPick?.(null); }}>
+      <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); }}>
         <BuildPlate w={opts.bed.w} d={opts.bed.d} color={opts.plate} />
         <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.45} far={60} />
       </group>
@@ -183,11 +195,14 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group ref={root} position={[-mech[0], -mech[1], 0]}>
           <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => mesh(p))}</Lift>
-          <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
-          <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={onOpen} api={api} picked={picked} onPick={onPick ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+          <group ref={moving}>
+            <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
+            <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+          </group>
         </group>
       </group>
-      <OrbitControls makeDefault enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} />
+      {/* while playing, a press must not turn the view (the controls stay on so they keep aiming the camera) */}
+      <OrbitControls makeDefault enableRotate={!play} enablePan={!play} enableDamping dampingFactor={0.12} minDistance={20} maxDistance={900} />
     </>
   );
 }
@@ -203,6 +218,9 @@ interface Props {
   inset?: number;
   /** a click on a part asks to open the tool that edits it */
   onOpen?: (tab: string) => void;
+  /** play mode: click (or hold Space) to press the clicker, with sound */
+  play?: boolean;
+  onPlayEnd?: () => void;
 }
 
 const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
@@ -234,7 +252,7 @@ function Lift({ to, x = 0, gref, children, intro, fly = 0, delay = 0 }: { to: nu
  * Grabbing the view to orbit hands control straight back to the user.
  */
 type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3 };
-function CameraRig({ root, size, dir, focusKey, inset, intro, closeUp }: { root: React.RefObject<THREE.Group | null>; size: number; dir: [number, number, number]; focusKey: string; inset: number; intro: React.RefObject<number>; closeUp: boolean }) {
+function CameraRig({ root, size, dir, focusKey, inset, intro, framing }: { root: React.RefObject<THREE.Group | null>; size: number; dir: [number, number, number]; focusKey: string; inset: number; intro: React.RefObject<number>; framing: "play" | "tool" | "overview" }) {
   const controls = useThree((s) => s.controls) as unknown as Controls | null;
   const fly = useRef({ on: true, t: 0 });
   const fitted = useRef(0);
@@ -274,8 +292,9 @@ function CameraRig({ root, size, dir, focusKey, inset, intro, closeUp }: { root:
     // fit the sphere in the narrower of the two view angles (the panel takes width away)
     const aspect = Math.max(0.3, (view.width - inset) / Math.max(1, view.height));
     const fov = Math.min(2 * Math.atan(half), 2 * Math.atan(half * aspect));
-    const r = Math.max(sphere.radius, closeUp ? 20 : 22);
-    const dist = (r / Math.sin(fov / 2)) * (closeUp ? 1.85 : 1.02);
+    const r = Math.max(sphere.radius, framing === "overview" ? 22 : 20);
+    const padding = framing === "play" ? 1.24 : framing === "tool" ? 1.85 : 1.02;
+    const dist = (r / Math.sin(fov / 2)) * padding;
     pos.copy(tmp.dir.set(...dir).normalize()).multiplyScalar(dist).add(sphere.center);
     camera.position.lerp(pos, k);
     controls.target.lerp(sphere.center, k);
@@ -387,16 +406,19 @@ function BuildPlate({ w, d, color }: { w: number; d: number; color: string }) {
 
 export default function Viewport3D(props: Props) {
   const has = props.model?.parts.some((p) => p.key.startsWith("txt-"));
+  const { play = false, onPlayEnd } = props;
+  const press = useRef<ActivePress | null>(null);
   return (
     <div className="relative h-full w-full">
       <Canvas shadows dpr={[1, 2]} camera={{ fov: 32, near: 1, far: 4000, position: [60, 70, 110] }} gl={{ localClippingEnabled: true, antialias: true, preserveDrawingBuffer: true }}>
-        <Scene {...props} />
+        <Scene {...props} press={press} />
       </Canvas>
-      {has && (
+      {has && !play && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel/90 px-3 py-1.5 text-[11px] font-medium text-ink-2 shadow-soft backdrop-blur">
           Drag text on the button to move it · drag elsewhere to orbit
         </div>
       )}
+      {play && <PlayControls pressRef={press} onExit={onPlayEnd} />}
     </div>
   );
 }

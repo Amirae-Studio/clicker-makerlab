@@ -27,11 +27,17 @@ test("the original kiss emoji produces distinct 3D heart and shadow parts", asyn
   assert.ok(area(red.paths) > 4 * area(orange.paths));
   assert.ok(area(intersect(red.paths, orange.paths)) < 0.005);
   const model = buildModel({ design, art, artGeo, fonts: new Map(), models: null, lockedOutline: null, tile: null });
-  // the yellow face is the button top itself; the other colours are raised on it
+  // the yellow face is the button top itself; with a border round it, the face still stands up from it
   assert.equal(model.parts.find(p => p.key === "lid").color, "#ffcc4d");
   const parts = model.parts.filter(p => p.key.startsWith("art-"));
-  assert.deepEqual(parts.map(p => p.color), art.palette.map(rgbHex).slice(1));
+  assert.deepEqual(parts.map(p => p.color), art.palette.map(rgbHex));
   for (const p of parts) assert.ok(p.geo.attributes.position.array.every(Number.isFinite));
+  // with no border the face covers the whole top, so only the other colours are raised on it
+  const edge = structuredClone(design);
+  edge.shape.border = 0;
+  const flush = buildModel({ design: edge, art, artGeo: artInMm(JSON.parse(JSON.stringify(art)), edge), fonts: new Map(), models: null, lockedOutline: null, tile: null });
+  assert.equal(flush.parts.find(p => p.key === "lid").color, "#ffcc4d");
+  assert.deepEqual(flush.parts.filter(p => p.key.startsWith("art-")).map(p => p.color), art.palette.map(rgbHex).slice(1));
   // turned off, the face is a raised layer on a plain top again
   design.relief.base = false;
   const plain = buildModel({ design, art, artGeo, fonts: new Map(), models: null, lockedOutline: null, tile: null });
@@ -120,4 +126,38 @@ test("VTracer cutouts stay inside the image and preserve removable backgrounds",
     const coverage = result.palette.reduce((sum, c) => sum + c.count, 0);
     assert.ok(coverage <= n * n + 1 && coverage > n * n * 0.99, preset);
   }
+});
+
+test("removing the background keeps the same colour where the picture encloses it", async () => {
+  // an evil eye: white background, blue disc, white ring, light blue iris, black pupil
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+    <rect width="100" height="100" fill="#ffffff"/><circle cx="50" cy="50" r="40" fill="#1a0a8c"/>
+    <circle cx="50" cy="50" r="20" fill="#ffffff"/><circle cx="50" cy="50" r="13" fill="#7cc0f0"/><circle cx="50" cy="50" r="6" fill="#140a10"/></svg>`;
+  const art = await makeSvg(svg, "eye", "vector");
+  assert.ok(art.borderLabel >= 0);
+  const white = art.borderLabel;
+  const design = structuredClone(DEFAULT_DESIGN);
+  const keep = artInMm({ ...art, dropBg: false }, design);
+  const drop = artInMm({ ...art, dropBg: true }, design);
+  const whiteArea = (g) => area(g.regions.find((r) => r.idx === white)?.paths ?? []);
+  // the background square goes, so the outline is the blue disc...
+  const disc = area(drop.silhouette), square = area(keep.silhouette);
+  assert.ok(Math.abs(disc / square - Math.PI * 0.16) < 0.03, `disc ${disc} square ${square}`);
+  // ...but the white ring inside the eye stays: (20² − 13²) / 40² of the disc
+  const ring = whiteArea(drop) / disc;
+  assert.ok(Math.abs(ring - (400 - 169) / 1600) < 0.02, `ring ${ring}`);
+});
+
+test("the shell's bottom edge can round more than the top", async () => {
+  const { buildShell, bottomRadius } = await import("../lib/shell.ts");
+  const { circle } = await import("../lib/geom.ts");
+  const o = { height: 18, wall: 2.2, floor: 2, texture: "smooth", depth: 0, period: 4, twist: 0, soft: 0.8, band: 0 };
+  const widthAt = (g, z) => { let m = 0; const a = g.attributes.position.array; for (let i = 0; i < a.length; i += 3) if (Math.abs(a[i + 2] - z) < 1e-3) m = Math.max(m, Math.hypot(a[i], a[i + 1])); return m; };
+  const plain = buildShell(circle(0, 0, 20, 128), o).body;
+  const round = buildShell(circle(0, 0, 20, 128), { ...o, softBottom: 5 }).body;
+  const rb = bottomRadius(5, 18, 2.2, 2);
+  assert.ok(rb > 4 && rb <= 5, `radius ${rb}`);
+  assert.ok(widthAt(round, 0) < widthAt(plain, 0) - 3, "the underside shrinks by the bottom radius");
+  assert.ok(Math.abs(widthAt(round, 18) - widthAt(plain, 18)) < 0.05, "the top rim is unchanged");
+  for (const g of [plain, round]) assert.ok(g.attributes.position.array.every(Number.isFinite));
 });

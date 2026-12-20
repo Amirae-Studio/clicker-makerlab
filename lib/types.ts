@@ -70,7 +70,9 @@ export interface Design {
   };
   texts: TextItem[];
   shell: {
-    texture: Texture; depth: number; period: number; twist: number; wall: number; extra: number; soft: number;
+    texture: Texture; depth: number; period: number; twist: number; wall: number; extra: number;
+    /** rounding of the shell's top and bottom edge (mm) */
+    soft: number; softBottom: number;
     band: boolean; bandHeight: number; skirt: boolean;
     /** custom pattern tile (data URL) used when texture = "custom" */
     custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number };
@@ -92,7 +94,7 @@ export const DEFAULT_DESIGN: Design = {
   shape: { id: "traced", size: 42, lock: false, border: 1.2, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
   texts: [],
   shell: {
-    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, band: false, bandHeight: 3, skirt: false,
+    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, band: false, bandHeight: 3, skirt: false,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
   },
   colors: { shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto" },

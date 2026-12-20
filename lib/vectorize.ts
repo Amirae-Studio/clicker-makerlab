@@ -81,8 +81,8 @@ export async function trace(
   return { ...res, transparentEdge, reloaded };
 }
 
-function initialMapping(palette: Swatch[], borderLabel: number, dropBg: boolean) {
-  return palette.map((_, i) => dropBg && i === borderLabel ? -1 : i);
+function initialMapping(palette: Swatch[]) {
+  return palette.map((_, i) => i);
 }
 
 /** Always start from the same source image and resolution for both tracers. */
@@ -104,9 +104,11 @@ export async function makeArtwork(
     loadedKey = "";
     first = await trace(src, preset, colors, smoothing, null, -1, progress);
   }
+  // The background colour stays in the trace: only its pieces that touch the picture's edge are dropped
+  // (in artInMm), so the same colour inside the picture, like the white of an eye, is kept.
   const dropBg = first.borderLabel >= 0 && first.palette.length > 1 && (removeBackground ?? first.transparentEdge < 0.5);
-  const mapping = initialMapping(first.palette, first.borderLabel, dropBg);
-  const res = dropBg && engine === "custom" ? await trace(src, preset, colors, smoothing, mapping, first.quantId, progress) : first;
+  const mapping = initialMapping(first.palette);
+  const res = first;
   return {
     name, source, src, engine, width: res.width, height: res.height, preset, colors, smoothing,
     palette: res.palette, borderLabel: res.borderLabel, mapping, layers: res.layers,
@@ -118,10 +120,10 @@ type Change = Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "mapping
 
 export async function retrace(a: Artwork, change: Change, progress?: Progress): Promise<Artwork> {
   const next = { ...a, ...change };
-  if (change.dropBg !== undefined && a.borderLabel >= 0) {
-    next.mapping = a.mapping.map((t, i) => i === a.borderLabel ? (change.dropBg ? -1 : i) : t);
+  // older projects removed the whole background colour; bring it back, the edge pieces are dropped by shape now
+  if (change.dropBg !== undefined && a.borderLabel >= 0 && a.mapping[a.borderLabel] === -1) {
+    next.mapping = a.mapping.map((t, i) => (i === a.borderLabel ? i : t));
   }
-  if (change.mapping && a.borderLabel >= 0) next.dropBg = change.mapping[a.borderLabel] === -1;
   if (a.engine === "svg") return { ...next, engine: "svg" };
   const engine = change.engine ?? a.engine ?? "custom";
   const quantChanged = next.preset !== a.preset || next.colors !== a.colors;
@@ -154,7 +156,7 @@ export async function makeSvg(text: string, name: string, source: "vector" | "em
   return {
     ...shapes, engine: "svg", name, source, src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text),
     preset: "logo", colors: shapes.palette.length, smoothing: 0, dropBg: false,
-    mapping: initialMapping(shapes.palette, shapes.borderLabel, false),
+    mapping: initialMapping(shapes.palette),
     recolor: {}, lift: {}, pieces: [], quantId: -1,
   };
 }

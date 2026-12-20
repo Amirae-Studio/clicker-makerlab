@@ -135,6 +135,10 @@ body {
 
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); } to { opacity: 1; transform: none; } }
 .pop-in { animation: pop-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1); }
+/* play mode prompt: a gentle "press me" bob */
+@keyframes play-hint { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+.play-hint { animation: pop-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1), play-hint 1.6s ease-in-out 0.3s infinite; }
+@media (prefers-reduced-motion: reduce) { .play-hint { animation: none; } }
 @keyframes wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-8deg); } 75% { transform: rotate(8deg); } }
 .wiggle:hover svg { animation: wiggle 0.4s ease; }
 @keyframes shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
@@ -204,3 +208,5 @@ body {
 
 /* the rail only scrolls when the window is too short for every key (tooltips would be clipped otherwise) */
 @media (max-height: 760px) { .rail { overflow-y: auto; } }
+.export-key.sm { height: 32px; padding: 0 13px 3px; gap: 6px; font-size: 12px; border-radius: 10px; box-shadow: inset 0 -3px 0 var(--accent-deep), inset 0 1px 0 rgb(255 255 255 / 0.25); }
+.export-key.sm:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 -1px 0 var(--accent-deep); }

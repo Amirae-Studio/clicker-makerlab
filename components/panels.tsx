@@ -76,40 +76,47 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
   );
 }
 
-/** Where the picture sits on the top. Lives in the Picture panel; hug shapes follow the art, so it is hidden for them. */
+/** Everything under the picture in the Picture panel: depth, how the top is shaped, and where the art sits. */
 export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
   const up = useUpd(set, "shape");
-  const s = d.shape;
-  if (!art) return null;
-  if (s.id === "traced") {
-    // to the edge: no inner wall, so the button top is the whole outline and no shell rim shows around the picture
-    const edge = !d.fit.guide && !d.shell.skirt;
-    const base = model?.regions.some((r) => r.base) ? model.lidColor : null;
-    return (
-      <Section title="Top">
-        <Toggle label="Picture is the top" checked={d.relief.base}
-          onChange={(v) => set((dd) => ({ ...dd, relief: { ...dd.relief, base: v } }))}
-          tip="The picture's main colour becomes the button top itself, so the emoji is the clicker instead of a picture stuck on a plain plate. The other colours stay raised on it." />
-        {base && d.colors.shell !== base && (
-          <Btn className="w-full" onClick={() => set((dd) => ({ ...dd, colors: { ...dd.colors, shell: base } }))}>
-            <span className="h-3.5 w-3.5 rounded-full border border-black/15" style={{ background: base }} /> Shell in the same colour
-          </Btn>
-        )}
-        <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
-          tip="Space between the picture and the edge of the button top. At 0 the picture runs right to the edge." />
-        <Toggle label="Picture to the very edge" checked={edge}
-          onChange={(v) => set((dd) => ({ ...dd, fit: { ...dd.fit, guide: !v }, shell: { ...dd.shell, skirt: v ? false : dd.shell.skirt } }))}
-          tip={<>Hides the shell&apos;s rim around the button top, so you only see the picture and the border. This turns off the <b>Inner wall</b> (Fit), so the button can wobble a little more.</>} />
-      </Section>
-    );
-  }
+  const upR = useUpd(set, "relief");
+  const s = d.shape, r = d.relief;
+  const traced = !!art && s.id === "traced";
+  // to the edge: no inner wall, so the button top is the whole outline and no shell rim shows around the picture
+  const edge = !d.fit.guide && !d.shell.skirt;
+  const base = model?.regions.some((x) => x.base) ? model.lidColor : null;
   return (
-    <Section title="Artwork placement">
-      <Slider label="Artwork size" min={0.2} max={1.6} step={0.01} value={s.artScale} onChange={(v) => up({ artScale: v })} format={(v) => `${Math.round(v * 100)}%`} />
-      <Slider label="Left / right" unit="mm" min={-30} max={30} step={0.1} value={s.artX} onChange={(v) => up({ artX: v })} />
-      <Slider label="Down / up" unit="mm" min={-30} max={30} step={0.1} value={s.artY} onChange={(v) => up({ artY: v })} />
-      <Slider label="Turn" unit="°" min={-180} max={180} value={s.artRot} onChange={(v) => up({ artRot: v })} />
-    </Section>
+    <>
+      {art && <DepthSection d={d} set={set} />}
+      <Section title="Top">
+        {traced && <>
+          <Toggle label="Picture is the top" checked={r.base}
+            onChange={(v) => upR({ base: v })}
+            tip="The picture's main colour becomes the button top itself, so the emoji is the clicker instead of a picture stuck on a plain plate. The other colours stay raised on it." />
+          {base && d.colors.shell !== base && (
+            <Btn className="w-full" onClick={() => set((dd) => ({ ...dd, colors: { ...dd.colors, shell: base } }))}>
+              <span className="h-3.5 w-3.5 rounded-full border border-black/15" style={{ background: base }} /> Shell in the same colour
+            </Btn>
+          )}
+          <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
+            tip="Space between the picture and the edge of the button top. At 0 the picture runs right to the edge." />
+          <Toggle label="Picture to the very edge" checked={edge}
+            onChange={(v) => set((dd) => ({ ...dd, fit: { ...dd.fit, guide: !v }, shell: { ...dd.shell, skirt: v ? false : dd.shell.skirt } }))}
+            tip={<>Hides the shell&apos;s rim around the button top, so you only see the picture and the border. This turns off the <b>Inner wall</b> (Fit), so the button can wobble a little more.</>} />
+        </>}
+        <Slider label="Top thickness" unit="mm" min={1.6} max={8} step={0.1} value={r.lid} onChange={(v) => upR({ lid: v })} />
+        <Slider label="Edge rounding" unit="mm" min={0} max={2} step={0.05} value={r.bevel} onChange={(v) => upR({ bevel: v })} />
+        {art && <Slider label="Keep art away from edge" unit="mm" min={0} max={4} step={0.1} value={r.inset} onChange={(v) => upR({ inset: v })} />}
+      </Section>
+      {art && !traced && (
+        <Section title="Artwork placement">
+          <Slider label="Artwork size" min={0.2} max={1.6} step={0.01} value={s.artScale} onChange={(v) => up({ artScale: v })} format={(v) => `${Math.round(v * 100)}%`} />
+          <Slider label="Left / right" unit="mm" min={-30} max={30} step={0.1} value={s.artX} onChange={(v) => up({ artX: v })} />
+          <Slider label="Down / up" unit="mm" min={-30} max={30} step={0.1} value={s.artY} onChange={(v) => up({ artY: v })} />
+          <Slider label="Turn" unit="°" min={-180} max={180} value={s.artRot} onChange={(v) => up({ artRot: v })} />
+        </Section>
+      )}
+    </>
   );
 }
 
@@ -283,7 +290,10 @@ export function ShellPanel({ d, set, art }: PanelProps) {
         <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
         <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
           tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
-        <Slider label="Soft edges" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })} tip="Rounds the top and bottom edge of the shell." />
+        <Slider label="Top edge rounding" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })}
+          tip="Rounds the shell's top rim. It can't round more than about two thirds of the wall, so thicken the wall for a rounder rim." />
+        <Slider label="Bottom edge rounding" unit="mm" min={0} max={6} step={0.1} def={D0.shell.softBottom} value={s.softBottom} onChange={(v) => up({ softBottom: v })}
+          tip="Rounds the shell's bottom edge, for a softer pebble-like base. Big values flatten less of the underside, so it sits on a smaller foot." />
         <Toggle label="Accent band" checked={s.band} onChange={(v) => up({ band: v })}
           tip={<><Sketch kind="band" />A ring of a <b>second colour</b> at the top of the shell, like a stripe. Pick its colour below or in Palette. Needs a multi-colour printer (or a filament swap).</>} />
         {s.band && <Slider label="Band height" unit="mm" min={1} max={8} step={0.2} def={3} value={s.bandHeight} onChange={(v) => up({ bandHeight: v })} />}
@@ -333,7 +343,7 @@ export function PalettePanel({ d, set }: PanelProps) {
           <div className="flex-1"><ColorPick label="Print bed (preview)" value={c.plate === "auto" ? "#2b2e34" : c.plate} onChange={(v) => up({ plate: v })} /></div>
           <Btn variant={c.plate === "auto" ? "primary" : "outline"} onClick={() => up({ plate: "auto" })} title="Match light / dark mode">Auto</Btn>
         </div>
-        <p className="text-xs text-muted">Artwork colours are edited in the Picture tab (top icon on the left).</p>
+        <p className="text-xs text-muted">Picture colours are edited in the Colours tab.</p>
       </Section>
     </>
   );
@@ -346,33 +356,23 @@ const STYLES: { id: ReliefStyle; label: string; hint: string; bars: number[] }[]
   { id: "pop", label: "Puffy", hint: "Tall and rounded", bars: [10, 10, 10, 10] },
   { id: "inlay", label: "Flush", hint: "Colours level with the top", bars: [2, 2, 2, 2] },
 ];
-export function DepthPanel({ d, set, model }: PanelProps) {
+/** How far the picture's colours stand up. Sits right under the picture. */
+function DepthSection({ d, set }: { d: Design; set: SetD }) {
   const up = useUpd(set, "relief");
-  const upC = useUpd(set, "colors");
   const r = d.relief;
   return (
-    <>
-      <Section title="Artwork relief">
-        <div className="grid grid-cols-2 gap-2">
-          {STYLES.map((s) => (
-            <Tile key={s.id} active={r.style === s.id} onClick={() => up({ style: s.id })}>
-              <div className="flex h-10 items-end gap-1">{s.bars.map((b, i) => <span key={i} className="w-3 rounded-t" style={{ height: b * 3.5, background: ["#fb923c", "#ef4444", "#8b5cf6", "#3b82f6"][i] }} />)}</div>
-              <span className="text-xs">{s.label}</span><span className="text-[10px] font-normal text-muted">{s.hint}</span>
-            </Tile>
-          ))}
-        </div>
-        {r.style !== "inlay" && <Slider label="Raise height" unit="mm" min={0.2} max={3} step={0.05} value={r.height} onChange={(v) => up({ height: v })} />}
-        {r.style === "steps" && <Slider label="Step per colour" unit="mm" min={0} max={1.2} step={0.05} value={r.step} onChange={(v) => up({ step: v })} />}
-      </Section>
-      <Section title="Top">
-        {model?.regions.some((r) => r.base)
-          ? <Note>The top is the picture&apos;s own colour. Turn off <b>Picture is the top</b> in Picture to choose another.</Note>
-          : <ColorPick label="Top colour" value={d.colors.lid} onChange={(v) => upC({ lid: v })} />}
-        <Slider label="Top thickness" unit="mm" min={1.6} max={8} step={0.1} value={r.lid} onChange={(v) => up({ lid: v })} />
-        <Slider label="Edge rounding" unit="mm" min={0} max={2} step={0.05} value={r.bevel} onChange={(v) => up({ bevel: v })} />
-        <Slider label="Keep art away from edge" unit="mm" min={0} max={4} step={0.1} value={r.inset} onChange={(v) => up({ inset: v })} />
-      </Section>
-    </>
+    <Section title="Depth">
+      <div className="grid grid-cols-2 gap-2">
+        {STYLES.map((s) => (
+          <Tile key={s.id} active={r.style === s.id} onClick={() => up({ style: s.id })}>
+            <div className="flex h-10 items-end gap-1">{s.bars.map((b, i) => <span key={i} className="w-3 rounded-t" style={{ height: b * 3.5, background: ["#fb923c", "#ef4444", "#8b5cf6", "#3b82f6"][i] }} />)}</div>
+            <span className="text-xs">{s.label}</span><span className="text-[10px] font-normal text-muted">{s.hint}</span>
+          </Tile>
+        ))}
+      </div>
+      {r.style !== "inlay" && <Slider label="Raise height" unit="mm" min={0.2} max={3} step={0.05} value={r.height} onChange={(v) => up({ height: v })} />}
+      {r.style === "steps" && <Slider label="Step per colour" unit="mm" min={0} max={1.2} step={0.05} value={r.step} onChange={(v) => up({ step: v })} />}
+    </Section>
   );
 }
 

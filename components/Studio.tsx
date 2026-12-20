@@ -2,8 +2,8 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import {
-  Shapes, Type, Layers, Palette, Mountain, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
-  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, Expand, Minimize2,
+  Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play,
 } from "lucide-react";
 import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
 import { artworkFromFile } from "@/lib/vectorize";
@@ -15,23 +15,23 @@ import { useHistory } from "./useHistory";
 import { useModel } from "./useModel";
 import { Btn, cx } from "./ui";
 import { Logo } from "./Logo";
-import ArtworkPanel from "./ArtworkPanel";
+import ArtworkPanel, { ArtColoursPanel } from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
 import Canvas2D from "./Canvas2D";
 import {
-  SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, DepthPanel, SwitchPanel, CharmPanel,
-  UndersidePanel, TolerancePanel, ProjectPanel, ArtPlacementPanel, newText,
+  SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, SwitchPanel, CharmPanel,
+  UndersidePanel, TolerancePanel, ProjectPanel, ArtPlacementPanel,
 } from "./panels";
 
 const Viewport3D = dynamic(() => import("./Viewport3D"), { ssr: false, loading: () => <div className="grid h-full place-items-center text-sm text-muted">Warming up the 3D view…</div> });
 
-type Tab = "art" | "shape" | "text" | "shell" | "palette" | "depth" | "switch" | "charm" | "under" | "fit" | "project";
+type Tab = "art" | "shape" | "text" | "shell" | "palette" | "colors" | "switch" | "charm" | "under" | "fit" | "project";
 const I = "size-[18px]";
 /** rail groups, by the part of the clicker they change; whole-clicker tools sit at the bottom */
 const GROUPS: { label: string; tools: { id: Tab; label: string; icon: React.ReactNode }[] }[] = [
   { label: "Top", tools: [
     { id: "art", label: "Picture", icon: <ImagePlus className={I} /> },
-    { id: "depth", label: "Depth", icon: <Mountain className={I} /> },
+    { id: "colors", label: "Colours", icon: <Paintbrush className={I} /> },
     { id: "text", label: "Lettering", icon: <Type className={I} /> },
   ] },
   { label: "Shell", tools: [
@@ -59,6 +59,10 @@ export default function Studio() {
   const [view, setView] = useState<"3d" | "2d">("3d");
   const [exploded, setExploded] = useState(true);
   const [slice, setSlice] = useState(false);
+  const [play, setPlay] = useState(false);
+  // play: put the clicker together, out of the way of panels, ready to press
+  const startPlay = () => { setPlay(true); setView("3d"); setBedOpen(false); setTab(null); };
+  const endPlay = useCallback(() => setPlay(false), []);
   const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [name, setName] = useState("my-clicker");
@@ -165,7 +169,7 @@ export default function Studio() {
       case "text": return <LetteringPanel {...props} selected={selected} onSelect={setSelected} />;
       case "shell": return <ShellPanel {...props} />;
       case "palette": return <PalettePanel {...props} />;
-      case "depth": return <DepthPanel {...props} />;
+      case "colors": return <ArtColoursPanel art={art} setArt={setArt} d={design} set={setDesign} model={model} onPickPieces={() => { setPicked([]); setMulti(true); }} />;
       case "switch": return <SwitchPanel {...props} />;
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
@@ -175,15 +179,14 @@ export default function Studio() {
     }
   })();
   const cur = TABS.find((t) => t.id === tab);
-  const toggleTab = (t: Tab) => setTab((c) => (c === t ? null : t));
+  const toggleTab = (t: Tab) => { endPlay(); setTab((c) => (c === t ? null : t)); };
 
   const seg = (on: boolean) => cx("flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition", on ? "bg-sunk text-ink ring-1 ring-line-2" : "text-ink-2 hover:bg-sunk hover:text-ink");
-  const iconBtn = (on: boolean) => cx("grid size-8 place-items-center rounded-[10px] transition", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink");
+  const tog = (on: boolean) => cx("flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink");
   const card = "rounded-2xl border border-line bg-panel/95 shadow-soft backdrop-blur";
   // "auto" is the dark textured build sheet, which reads well in both themes
   const plate = design.colors.plate === "auto" ? "#2b2e34" : design.colors.plate;
   const filaments = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
-  const addText = () => { const t = newText(design, design.texts.length); setDesign((d) => ({ ...d, texts: [...d.texts, t] })); setSelected(t.id); setTab("text"); };
   const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
   const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
 
@@ -211,6 +214,22 @@ export default function Studio() {
         <div className="flex rounded-full bg-sunk p-[3px]" role="group" aria-label="Theme">
           <button type="button" title="Light" aria-pressed={!dark} onClick={() => setDark(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
           <button type="button" title="Dark" aria-pressed={dark} onClick={() => setDark(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
+        </div>
+        <div className="relative">
+          <button type="button" onClick={() => setBedOpen(!bedOpen)} title="Printer bed"
+            className={cx("flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold transition", bedOpen ? "bg-sunk text-ink" : "text-ink-2 hover:bg-sunk hover:text-ink")}>
+            <Printer className="size-4" />{bed.label.split(" ")[0]}<ChevronDown className="size-3.5" />
+          </button>
+          {bedOpen && (
+            <div className="pop-in absolute right-0 z-40 mt-2 w-60 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
+              {BEDS.map((b) => (
+                <button key={b.id} type="button" onClick={() => { setDesign((d) => ({ ...d, bed: b.id })); setBedOpen(false); }}
+                  className={cx("flex w-full justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-sunk", b.id === bed.id && "bg-accent-soft font-semibold")}>
+                  {b.label}<span className="text-muted">{b.w}×{b.d}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <Btn variant="outline" className="h-9" onClick={load}>Open</Btn>
         <Btn variant="outline" className="h-9" onClick={save}>Save</Btn>
@@ -244,9 +263,9 @@ export default function Studio() {
         <div className="absolute inset-0">
         {view === "3d" ? (
           <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
-            focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)}
+            focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
-            opts={{ exploded, slice, bed, plate, dark }} />
+            opts={{ exploded: exploded && !play, slice: slice && !play, bed, plate, dark }} />
         ) : (
           <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}
             onSelect={pickText}
@@ -274,11 +293,13 @@ export default function Studio() {
         <section className={cx(panelBox, tab !== "art" && "hidden")}>
           {panelHead("Picture")}
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <ArtworkPanel tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt} />
-            <ArtPlacementPanel {...props} />
+            <ArtworkPanel tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt}>
+              <ArtPlacementPanel {...props} />
+            </ArtworkPanel>
           </div>
         </section>
 
+        {!play && <>
         {/* view controls */}
         <div className={cx(card, "absolute right-3 top-3 z-10 flex items-center gap-0.5 p-1")}>
           <button type="button" className={seg(view === "2d")} onClick={() => setView("2d")}><Square className="size-3.5" />Flat</button>
@@ -286,28 +307,12 @@ export default function Studio() {
           {view === "3d" && (
             <>
               <span className="mx-1 h-5 w-px bg-line" />
-              <button type="button" title={exploded ? "Show stacked" : "Pull the parts apart"} className={iconBtn(exploded)} onClick={() => setExploded(!exploded)}>{exploded ? <Expand className="size-4" /> : <Minimize2 className="size-4" />}</button>
-              <button type="button" title="Slice in half" className={iconBtn(slice)} onClick={() => setSlice(!slice)}><Scissors className="size-4" /></button>
+              <button type="button" aria-pressed={exploded} title={exploded ? "Put the parts back together" : "Pull the parts apart"} className={tog(exploded)} onClick={() => setExploded(!exploded)}><UnfoldVertical className="size-3.5" />Explode</button>
+              <button type="button" aria-pressed={slice} title="Cut it in half to see inside" className={tog(slice)} onClick={() => setSlice(!slice)}><Scissors className="size-3.5" />Slice</button>
             </>
           )}
           <span className="mx-1 h-5 w-px bg-line" />
-          <button type="button" title="Add text" className={iconBtn(false)} onClick={addText}><Type className="size-4" /></button>
-          <span className="mx-1 h-5 w-px bg-line" />
-          <div className="relative">
-            <button type="button" onClick={() => setBedOpen(!bedOpen)} className={seg(bedOpen)} title="Printer bed">
-              {bed.label.split(" ")[0]} <ChevronDown className="size-3.5" />
-            </button>
-            {bedOpen && (
-              <div className="pop-in absolute right-0 z-30 mt-2 w-60 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-                {BEDS.map((b) => (
-                  <button key={b.id} type="button" onClick={() => { setDesign((d) => ({ ...d, bed: b.id })); setBedOpen(false); }}
-                    className={cx("flex w-full justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-sunk", b.id === bed.id && "bg-accent-soft font-semibold")}>
-                    {b.label}<span className="text-muted">{b.w}×{b.d}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+          <button type="button" title="Press your clicker" disabled={!model} className="export-key sm" onClick={startPlay}><Play className="size-3.5 fill-current" />Play</button>
         </div>
 
         {/* status */}
@@ -350,6 +355,7 @@ export default function Studio() {
             </div>
           )}
         </div>
+        </>}
         {toast && <div className="pop-in absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-semibold text-panel shadow-soft">{toast}</div>}
       </main>
       </div>
