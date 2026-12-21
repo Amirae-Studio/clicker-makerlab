@@ -384,9 +384,9 @@ function ringNormals(paths: Paths, angle: number) {
 
 /** Offset the footprint inward so rounding never pushes a colour into its
  * neighbour. Thin tips can end or split as the profile approaches the top. */
-export function extrudeArtwork(paths: Paths, depth: number, z: number, bevel: number) {
-  const radius = Math.min(bevel, depth / 2);
-  if (radius < 0.05) return flatPrism(paths, depth, z);
+export function extrudeArtwork(paths: Paths, depth: number, z: number, bevel: number, bottomHole?: Pt[]) {
+  const radius = bevel < .05 ? 0 : Math.min(bevel, depth / 2);
+  if (!radius && !bottomHole) return flatPrism(paths, depth, z);
   const positions: number[] = [], normals: number[] = [];
   const vertex = (p: Pt, h: number, normal: Normal) => {
     positions.push(p.X / SC, p.Y / SC, h);
@@ -408,7 +408,7 @@ export function extrudeArtwork(paths: Paths, depth: number, z: number, bevel: nu
 
   const shoulder = z + depth - radius;
   let current = paths, height = shoulder, lower = ringNormals(paths, 0);
-  surface(paths, p => vertex(p, z, down), "bottom");
+  surface(bottomHole ? [...paths, bottomHole.slice().reverse()] : paths, p => vertex(p, z, down), "bottom");
   for (const ring of paths) {
     for (let i = 0; i < ring.length; i++) {
       const p = ring[i], q = ring[(i + 1) % ring.length];
@@ -419,7 +419,7 @@ export function extrudeArtwork(paths: Paths, depth: number, z: number, bevel: nu
   }
 
   // Keep the first inset several integer units wide even on tiny bevels.
-  const steps = Math.max(4, Math.min(16, Math.floor(Math.sqrt(radius * SC / 4))));
+  const steps = radius ? Math.max(4, Math.min(16, Math.floor(Math.sqrt(radius * SC / 4)))) : 0;
   for (let i = 1; i <= steps && current.length; i++) {
     const angle = i * Math.PI / (2 * steps);
     // Split self-touching tips before they become edges of two adjacent bands.
@@ -484,7 +484,7 @@ export const toSvgD = (a: Paths) =>
   a.map((p) => "M" + p.map((q) => `${(q.X / SC).toFixed(2)} ${(-q.Y / SC).toFixed(2)}`).join("L") + "Z").join("");
 
 /** Cross-section of a closed mesh at height z, as filled areas. */
-export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
+export function sliceMesh(g: THREE.BufferGeometry, z: number, fill: "evenOdd" | "solid" = "evenOdd"): Paths {
   const pos = g.getAttribute("position");
   const idx = g.index;
   const n = idx ? idx.count : pos.count;
@@ -521,5 +521,8 @@ export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
   }
   // The walk above has arbitrary winding. A non-zero union before the
   // parity fill would erase nested holes such as the top3 cross.
-  return evenOdd(pointPaths(polys));
+  const rings = pointPaths(polys);
+  // A sculpted crown can combine several overlapping solid domes.
+  if (fill === "solid") return union(rings.map(ring => isOuter(ring) ? ring : ring.reverse()));
+  return evenOdd(rings);
 }

@@ -9,11 +9,13 @@ type Input = number | " " | "Enter";
 export type ActivePress = Press & { input: Input; name: SwitchName };
 const names = Object.keys(switches) as SwitchName[];
 
-export function PlayControls({ pressRef, onExit }: {
+export function PlayControls({ pressRef, onExit, initialName = "Blue", onName }: {
+  initialName?: SwitchName;
+  onName?: (name: SwitchName) => void;
   pressRef: React.RefObject<ActivePress | null>;
   onExit?: () => void;
 }) {
-  const [name, setName] = useState<SwitchName>("Blue");
+  const [name, setName] = useState<SwitchName>(initialName);
   const [clicks, setClicks] = useState(0);
   const surface = useRef<HTMLButtonElement>(null);
 
@@ -85,7 +87,7 @@ export function PlayControls({ pressRef, onExit }: {
         <div role="group" aria-label="MX switch sound" className="pointer-events-auto flex w-full max-w-md rounded-2xl border border-line bg-panel/95 p-1 shadow-soft backdrop-blur">
           {names.map(key => (
             <button key={key} type="button" aria-label={`MX ${key} · ${switches[key].type}`} aria-pressed={name === key}
-              onClick={() => { setName(key); surface.current?.focus({ preventScroll: true }); }}
+              onClick={() => { setName(key); onName?.(key); surface.current?.focus({ preventScroll: true }); }}
               className={cx("flex flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition sm:text-xs",
                 name === key ? "bg-accent-soft text-ink ring-1 ring-accent/50" : "text-ink-2 hover:bg-sunk")}>
               <span className="size-3.5 rounded-full border border-black/20 shadow-sm" style={{ background: switches[key].color }} />

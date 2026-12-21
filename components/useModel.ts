@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Model } from "@/lib/build";
-import type { BuildReply, BuildRequest } from "@/lib/build.worker";
+import type { BuildReply, BuildRequest, FitReply, FitRequest } from "@/lib/build.worker";
+import type { FitResult } from "@/lib/fitCheck";
 import type { Artwork, Design } from "@/lib/types";
 import type { Paths } from "@/lib/geom";
 
@@ -15,6 +16,7 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
   const sent = useRef(new Map<number, Inputs>());
   const worker = useRef<Worker | null>(null);
   const seq = useRef(0);
+  const pending = useRef<{ resolve: (r: FitResult) => void; reject: (e: Error) => void } | null>(null);
   const old = useRef<Model | null>(null);
   const missing = useRef(onMissingFont);
   useEffect(() => { missing.current = onMissingFont; });
@@ -22,8 +24,19 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
   useEffect(() => {
     const w = new Worker(new URL("../lib/build.worker.ts", import.meta.url), { type: "module" });
     worker.current = w;
-    w.onmessage = (e: MessageEvent<BuildReply>) => {
+    w.onerror = () => {
+      pending.current?.reject(new Error("The geometry worker stopped. Reload the page to retry."));
+      pending.current = null;
+    };
+    w.onmessage = (e: MessageEvent<BuildReply | FitReply>) => {
       const r = e.data;
+      if ("kind" in r) {
+        if (r.id !== seq.current) return;
+        if ("error" in r) pending.current?.reject(new Error(r.error));
+        else pending.current?.resolve(r.result);
+        pending.current = null;
+        return;
+      }
       const inp = sent.current.get(r.id);
       sent.current.delete(r.id);
       if (r.id !== seq.current) return; // stale
@@ -38,7 +51,7 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.BufferAttribute(p.pos, 3));
         if (p.nrm) geo.setAttribute("normal", new THREE.BufferAttribute(p.nrm, 3)); else geo.computeVertexNormals();
-        return { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, geo };
+        return { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, upright: p.upright, geo };
       });
       const m: Model = { ...r.model, parts };
       const prev = old.current;
@@ -47,16 +60,23 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
       // free the GPU buffers of the model we just replaced
       if (prev) setTimeout(() => prev.parts.forEach((p) => p.geo.dispose()), 800);
     };
-    return () => { w.terminate(); worker.current = null; };
+    return () => { w.terminate(); worker.current = null; pending.current?.reject(new Error("Editor closed.")); };
   }, []);
 
   useEffect(() => {
     const id = ++seq.current;
+    pending.current?.reject(new Error("The design changed. Please try exporting again."));
+    pending.current = null;
     sent.current.clear();
     sent.current.set(id, { design, art, locked });
     worker.current?.postMessage({ id, design, art, locked } satisfies BuildRequest);
   }, [design, art, locked]);
 
   const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked;
-  return { model, building, error: building ? null : error };
+  const checkExport = (optimize: boolean) => new Promise<FitResult>((resolve, reject) => {
+    if (building || !model || !worker.current || pending.current) throw new Error("Wait for the current design to finish building.");
+    worker.current.postMessage({ kind: "fit", id: seq.current, optimize } satisfies FitRequest);
+    pending.current = { resolve, reject };
+  });
+  return { model, building, checkExport, error: building ? null : error };
 }

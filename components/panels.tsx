@@ -1,13 +1,15 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
-import { Plus, Trash2, Copy, Wand2, Info, Lock, Shuffle, Upload, ImageIcon, Type as TypeIcon, ChevronDown, Sparkles, Check } from "lucide-react";
+import { Plus, Trash2, Copy, Wand2, Info, Lock, Shuffle, Upload, LayoutGrid, ImageIcon, Type as TypeIcon, ChevronDown, Sparkles, Check } from "lucide-react";
+import { switches, type SwitchName } from "@/lib/clickSound";
+import { MX_STROKE, type SwitchView } from "@/lib/cherryMx";
 import { STARTERS } from "@/lib/starters";
 import { ALL_SHAPES, MAIN_SHAPES, shapeIconD, type ShapeId } from "@/lib/shapes";
 import { TEXTURES, texture, type Texture } from "@/lib/shell";
 import { toSvgD } from "@/lib/geom";
 import { ALL_FONTS } from "@/lib/fonts";
 import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
-import { uid, DEFAULT_DESIGN as D0, FIT_PRESETS, STARTER_GAP } from "@/lib/types";
+import { edgePicture, uid, DEFAULT_DESIGN as D0, FIT_PRESETS, STARTER_GAP } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
 import { Section, Slider, Toggle, Segmented, Tile, ColorPick, Btn, Note, Label, cx } from "./ui";
@@ -75,7 +77,7 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
           ))}
         </div>
         <Btn variant="outline" className="w-full" onClick={() => setMore(!more)}>{more ? "Fewer shapes" : `Browse all ${ALL_SHAPES.length} shapes…`}</Btn>
-        <Slider label="Size" unit="mm" min={28} max={90} step={0.5} def={D0.shape.size} value={s.size} onChange={(v) => up({ size: v })} tip="Longest side of the clicker. If a shape is too small for the switch it grows by itself (see Fit → Auto-grow)." />
+        <Slider label="Size" unit="mm" min={28} max={90} step={0.5} def={D0.shape.size} value={s.size} onChange={(v) => up({ size: v })} tip={art && edgePicture(d) && d.mech.kind === "stem" ? "Longest side of the picture cap. The shell adds wall thickness and lid clearance on each side." : "Longest side of the clicker. If a shape is too small for the switch it grows by itself (see Fit → Auto-grow)."} />
         {model && model.grown > 1.001 && (
           <div className="flex items-center gap-2 rounded-xl border border-mint/30 bg-mint/10 px-3 py-2 text-xs text-ink-2">
             <Sparkles className="size-4 shrink-0 text-mint" />
@@ -89,7 +91,7 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
         <Section title="Hug settings">
           {!art && <Note>Add a picture in the Picture tab (top icon) — the outline will wrap around it.</Note>}
           <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
-            tip={<>Space between the picture and the edge of the button top. At 0 the picture runs right to the edge.{d.fit.guide && !d.shell.skirt && <> The shell&apos;s rim still shows around the top while <b>Inner wall</b> is on (Fit); turn it off, or turn on <b>Cover skirt</b> (Wall), to hide it.</>}</>} />
+            tip={<>Space between the picture and the edge of the cap. At 0 the picture runs to the edge of the cap. Adjust the space around it in <b>Fit → Lid clearance</b>.</>} />
           <Slider label="Smoothness" min={0} max={6} step={1} value={s.smooth} onChange={(v) => up({ smooth: v })} />
           <Slider label="Turn artwork" unit="°" min={-180} max={180} step={1} value={s.artRot} onChange={(v) => up({ artRot: v })} />
         </Section>
@@ -113,8 +115,8 @@ export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
   const upR = useUpd(set, "relief");
   const s = d.shape, r = d.relief;
   const traced = !!art && s.id === "traced";
-  // to the edge: no inner wall, so the button top is the whole outline and no shell rim shows around the picture
-  const edge = !d.fit.guide && !d.shell.skirt;
+  const edge = traced && edgePicture(d);
+  const insetStem = edge && d.mech.kind === "stem";
   const base = model?.regions.some((x) => x.base) ? model.lidColor : null;
   return (
     <>
@@ -132,10 +134,23 @@ export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
           <Slider label="Border" unit="mm" min={0} max={8} step={0.1} def={D0.shape.border} value={s.border} onChange={(v) => up({ border: v })}
             tip="Space between the picture and the edge of the button top. At 0 the picture runs right to the edge." />
           <Toggle label="Picture to the very edge" checked={edge}
-            onChange={(v) => set((dd) => ({ ...dd, fit: { ...dd.fit, guide: !v }, shell: { ...dd.shell, skirt: v ? false : dd.shell.skirt } }))}
-            tip={<>Hides the shell&apos;s rim around the button top, so you only see the picture and the border. This turns off the <b>Inner wall</b> (Fit), so the button can wobble a little more.</>} />
+            onChange={v => set(dd => ({
+              ...dd,
+              fit: { ...dd.fit, guide: !v, mxClearance: v || dd.fit.mxClearance },
+              shell: { ...dd.shell, skirt: v ? false : dd.shell.skirt },
+              mech: v ? { ...dd.mech, kind: "stem" } : dd.mech,
+            }))}
+            tip="The shell wraps around the picture cap so it slides inside the rim. Turns on Cherry MX clearance and switches off the inner wall and cover skirt." />
+          {insetStem && <>
+            <Toggle label="Removable stem support" checked={r.stemPad} onChange={stemPad => upR({ stemPad })}
+              tip="Adds a thin disc under the recessed stem for printing. Use Explode to see it. The assembled preview shows the stem after removal." />
+            <Note>Print the picture facing up. {r.stemPad ? "Remove the small round disc before fitting the switch." : "Supply your own support under the recessed stem."}</Note>
+          </>}
         </>}
-        <Slider label="Top thickness" unit="mm" min={1.6} max={8} step={0.1} value={r.lid} onChange={(v) => upR({ lid: v })} />
+        {insetStem
+          ? <Slider key="edge" label="Top thickness" unit="mm" min={6.8} max={10} step={0.01} def={D0.relief.edgeLid} value={r.edgeLid} onChange={edgeLid => upR({ edgeLid })}
+              tip="The 4.78 mm pocket leaves just over 2 mm of material above the stem at the minimum thickness." />
+          : <Slider key="standard" label="Top thickness" unit="mm" min={1.6} max={8} step={0.1} value={r.lid} onChange={(v) => upR({ lid: v })} />}
         <Slider label="Edge rounding" unit="mm" min={0} max={2} step={0.05} value={r.bevel} onChange={(v) => upR({ bevel: v })} />
         {art && <Slider label="Keep art away from edge" unit="mm" min={0} max={4} step={0.1} value={r.inset} onChange={(v) => upR({ inset: v })} />}
       </Section>
@@ -254,7 +269,24 @@ function Sketch({ kind }: { kind: "band" | "skirt" | "riser" }) {
   );
 }
 
-export function ShellPanel({ d, set, art }: PanelProps) {
+function ShellFill({ d, set, model }: Pick<PanelProps, "d" | "set" | "model">) {
+  const up = useUpd(set, "shell");
+  return (
+    <div className="space-y-1.5">
+      <Toggle label="Fill to switch" checked={d.shell.fill} onChange={fill => up({ fill })}
+        tip="Raise the inside floor around the socket. The switch opening, pin holes and underside details stay open. Your slicer controls infill density." />
+      <p className="text-xs leading-relaxed text-muted">
+        {d.shell.fill
+          ? model && model.dims.floorZ > d.under.floor
+            ? `Filled around the socket to ${model.dims.floorZ.toFixed(1)} mm. The inner wall shortens as needed for a full press.`
+            : "The floor rises to the socket once the switch fits."
+          : "Leave the shell hollow around the socket to use less filament."}
+      </p>
+    </div>
+  );
+}
+
+export function ShellPanel({ d, set, art, model }: PanelProps) {
   const up = useUpd(set, "shell");
   const s = d.shell, cu = s.custom;
   const upC = (p: Partial<Design["shell"]["custom"]>) => set((dd) => ({ ...dd, shell: { ...dd.shell, custom: { ...dd.shell.custom, ...p } } }));
@@ -264,6 +296,9 @@ export function ShellPanel({ d, set, art }: PanelProps) {
   const pickCustom = () => { up({ texture: "custom", period: Math.max(s.period, 12), depth: Math.max(s.depth, 1) }); if (!cu.src) void applyWord(); };
   return (
     <>
+      <Section title="Shell interior">
+        <ShellFill d={d} set={set} model={model} />
+      </Section>
       <Section title="Wall pattern" hint="Sculpted into the outside of the shell — pick one or make your own.">
         <div className="grid grid-cols-3 gap-2">
           {TEXTURES.map((t) => (
@@ -274,7 +309,7 @@ export function ShellPanel({ d, set, art }: PanelProps) {
         </div>
       </Section>
       {s.texture === "custom" && (
-        <Section title="Your own pattern" hint="Dark parts stand out from the wall, light parts stay flat. It repeats all the way round.">
+        <Section title="Your own pattern" hint="Dark parts stand out from the wall, light parts stay flat.">
           <Segmented value={cu.kind} onChange={(k) => {
             if (k === "word") void applyWord();
             if (k === "art" && art) upC({ kind: "art", src: artTileSrc(art) });
@@ -310,18 +345,49 @@ export function ShellPanel({ d, set, art }: PanelProps) {
           )}
         </Section>
       )}
+      {s.texture === "custom" && cu.src && (
+        <Section title="Placement">
+          <Segmented value={cu.scatter ? "scatter" : "grid"} onChange={(k) => upC({ scatter: k === "scatter" })}
+            options={[{ id: "grid", label: "Lined up", icon: <LayoutGrid className="size-3.5" /> }, { id: "scatter", label: "Scattered", icon: <Shuffle className="size-3.5" /> }]} />
+          {!cu.scatter && (
+            <>
+              <Slider label="Gap" unit="mm" min={0} max={15} step={0.1} def={D0.shell.custom.gap} value={cu.gap} onChange={(v) => upC({ gap: v })}
+                tip="Plain wall between neighbouring tiles, both across and up." />
+              <Slider label="Offset" min={0} max={1} step={0.05} def={D0.shell.custom.offset} value={cu.offset} onChange={(v) => upC({ offset: v })} format={(v) => (v === 0 ? "none" : `${Math.round(v * 100)}%`)}
+                tip="Shifts every other column (or row) by part of a tile, for a staggered look. 50% puts each tile halfway between its neighbours." />
+              {cu.offset > 0 && (
+                <Segmented value={cu.shift} onChange={(k) => upC({ shift: k })}
+                  options={[{ id: "cols", label: "Shift columns" }, { id: "rows", label: "Shift rows" }]} />
+              )}
+            </>
+          )}
+          {cu.scatter && (
+            <>
+              <Slider label="Amount" min={0.05} max={1.5} step={0.05} def={D0.shell.custom.amount} value={cu.amount} onChange={(v) => upC({ amount: v })} format={(v) => `${Math.round(v * 100)}%`}
+                tip="How much of the wall gets covered. 100% places as many as a lined-up grid would; more than that lets them overlap." />
+              <Slider label="Rotation" unit="°" min={0} max={180} step={5} def={D0.shell.custom.spin} value={cu.spin} onChange={(v) => upC({ spin: v })}
+                tip="How far each copy can turn either way. 0 keeps them all upright." />
+              <Slider label="Size variety" min={0} max={1} step={0.05} def={D0.shell.custom.sizeMix} value={cu.sizeMix} onChange={(v) => upC({ sizeMix: v })} format={(v) => `${Math.round(v * 100)}%`}
+                tip="Mixes in smaller copies. At 100% the smallest are about half the full size." />
+              <Btn onClick={() => upC({ seed: (cu.seed % 9999) + 1 })}><Shuffle className="size-3.5" />Shuffle positions</Btn>
+            </>
+          )}
+        </Section>
+      )}
       {s.texture !== "smooth" && (
         <Section title="Pattern size">
           <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
           <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} />
-          {s.texture === "custom" && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
+          {s.texture === "custom" && !cu.scatter && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
+          <Slider label="Detail" min={1} max={5} step={1} def={D0.shell.detail} value={s.detail} onChange={(v) => up({ detail: v })} format={(v) => ["Light", "Normal", "Fine", "Finer", "Finest"][v - 1] ?? `${v}`}
+            tip="How finely the wall is meshed. Higher keeps small patterns crisp instead of blocky, but makes a bigger file that takes longer to build." />
           {s.texture === "swirl" && <Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} />}
         </Section>
       )}
       <Section title="Build">
         <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
         <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
-          tip={d.starter && d.mech.kind === "stem" ? "Adds height above the recessed stem and raises the shell rim to match." : <><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
+          tip={art && edgePicture(d) && d.mech.kind === "stem" ? "Adds material above the pocket without moving the stem." : d.starter && d.mech.kind === "stem" ? "Adds height above the recessed stem and raises the shell rim to match." : <><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
         <Slider label="Top edge rounding" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })}
           tip="Rounds the shell's top rim. It can't round more than about two thirds of the wall, so thicken the wall for a rounder rim." />
         <Slider label="Bottom edge rounding" unit="mm" min={0} max={6} step={0.1} def={D0.shell.softBottom} value={s.softBottom} onChange={(v) => up({ softBottom: v })}
@@ -409,15 +475,45 @@ function DepthSection({ d, set }: { d: Design; set: SetD }) {
 }
 
 /* ---------------- Switch ---------------- */
-export function SwitchPanel({ d, set, model }: PanelProps) {
+export function SwitchPanel({ d, set, art, model, preview, onPreview, depth, onDepth, mxName, onMxName }: PanelProps & {
+  preview: SwitchView | null; onPreview: (view: SwitchView) => void;
+  depth: number; onDepth: (depth: number) => void;
+  mxName: SwitchName; onMxName: (name: SwitchName) => void;
+}) {
+  const maxDepth = Math.min(d.fit.travel, MX_STROKE);
   const up = useUpd(set, "mech");
   const m = d.mech;
-  const stem = d.starter
+  const stem = art && edgePicture(d)
+    ? ["stem", "Inset picture stem", "A recessed MX cross inside a tapered square pocket.", "14.8 × 14.8 × 4.78 mm"] as const
+    : d.starter
     ? ["stem", "Inset stem · top3", "The MX cross sits flush inside a rounded pocket in the top.", "16.47 × 16.47 × 4.37 mm"] as const
     : ["stem", "Stem plug · top2", "Your clicker-top2 plug, joined under the button top", "6×6×4 mm"] as const;
   return (
     <>
-      <Section title="Click mechanism" hint="Both options use an MX-style switch. The stem uses clicker-base2 and the dome uses clicker-base.">
+      <Section title="Cherry MX" action={<span className="rounded-lg bg-sunk px-2 py-1 text-[11px] font-semibold text-muted">Preview only</span>}>
+        <div className="flex rounded-xl bg-sunk p-1">
+          {([["cutaway", "Cutaway"], ["isolated", "Switch only"], ["exploded", "Exploded"]] as const).map(([id, label]) =>
+            <button type="button" key={id} aria-pressed={preview === id} onClick={() => onPreview(id)}
+              className={cx("flex-1 rounded-lg py-2 text-xs font-semibold", preview === id ? "bg-panel text-ink shadow-sm" : "text-muted hover:text-ink")}>{label}</button>)}
+        </div>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold">MX {mxName} · {switches[mxName].type}</span>
+          <div className="flex gap-1" role="group" aria-label="Cherry MX stem colour and sound">
+            {(Object.keys(switches) as SwitchName[]).map(name => (
+              <button type="button" key={name} title={name} aria-label={name} aria-pressed={mxName === name} onClick={() => onMxName(name)}
+                className={cx("size-5 rounded-full border border-black/15", name === mxName && "ring-2 ring-accent ring-offset-1 ring-offset-panel")}
+                style={{ backgroundColor: switches[name].color }} />
+            ))}
+          </div>
+        </div>
+        {(preview === "cutaway" || preview === "isolated") &&
+          <Slider label="Press depth" unit="mm" min={0} max={maxDepth} step={.1} def={0} value={Math.min(depth, maxDepth)} onChange={onDepth} />}
+        <p className="text-xs text-muted">Drag to rotate or use Play to press. Exports contain only the printed parts.</p>
+        {m.kind === "stem" && !d.fit.mxClearance && <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-100">
+          The slim base overlaps the reference switch’s {d.under.floor > .761 ? "pins and centre peg" : "pins"}. Check clearance before printing.
+        </p>}
+      </Section>
+      <Section title="Click mechanism">
         <div className="grid grid-cols-2 gap-2">
           {([stem, ["dome", "Dome cap · top", "Your clicker-top keycap cup — taller, wobble-free", "18×18×10 mm"]] as const).map(([id, name, hint, sz]) => (
             <button key={id} type="button" onClick={() => up({ kind: id })} className={cx("rounded-2xl border-2 p-3 text-left transition", m.kind === id ? "border-accent bg-accent-soft" : "border-transparent bg-sunk hover:border-line-2")}>
@@ -473,7 +569,7 @@ export function CharmPanel({ d, set, model }: PanelProps) {
               <span className="absolute bottom-1 left-0 right-0 text-center text-[9px] font-semibold text-muted">drag to move</span>
             </div>
             <div className="flex-1 space-y-2 text-xs text-muted">
-              <p>Drag around the shape, or use the slider below.</p>
+              <p>Drag to place the loop. Its sloped underside grows out from the wall for support-free printing with the base flat on the bed.</p>
               <ColorPick label="Loop colour" value={d.colors.charm} onChange={(v) => upC({ charm: v })} />
             </div>
           </div>
@@ -482,10 +578,10 @@ export function CharmPanel({ d, set, model }: PanelProps) {
           <>
             <Slider label="Where" unit="°" min={-180} max={180} def={D0.charm.angle} value={c.angle} onChange={(v) => up({ angle: v })} />
             <Slider label="Height on the side" min={0} max={1} step={0.01} def={D0.charm.lift} value={c.lift} onChange={(v) => up({ lift: v })} format={(v) => (v < 0.02 ? "bottom" : v > 0.98 ? "top" : `${Math.round(v * 100)}%`)}
-              tip="Bottom = the loop lies on the print bed (easiest to print). Top = level with the top of the shell (looks nicer, needs a little support)." />
+              tip="At the bottom the loop rests on the print bed. Raise it to add a sloping underside. The loop stays below any cover skirt." />
             <Slider label="Ring size" unit="mm" min={3.5} max={9} step={0.1} def={D0.charm.ring} value={c.ring} onChange={(v) => up({ ring: v })} />
-            <Slider label="Hole" unit="mm" min={1.2} max={Math.max(1.3, c.ring - 1.2)} step={0.1} def={D0.charm.hole} value={Math.min(c.hole, c.ring - 1.2)} onChange={(v) => up({ hole: v })} tip="Radius of the hole. 2.2 mm or more fits a normal key ring." />
-            <Slider label="Thickness" unit="mm" min={2} max={10} step={0.1} def={D0.charm.thick} value={c.thick} onChange={(v) => up({ thick: v })} />
+            <Slider label="Slot size" unit="mm" min={1.2} max={Math.max(1.3, c.ring - 1.2)} step={0.1} def={D0.charm.hole} value={Math.min(c.hole, c.ring - 1.2)} onChange={(v) => up({ hole: v })} tip="Adjusts the curved slot for a split ring. The opening leaves at least 1.2 mm on each side." />
+            <Slider label="Tip thickness" unit="mm" min={2} max={10} step={0.1} def={D0.charm.thick} value={c.thick} onChange={(v) => up({ thick: v })} />
           </>
         )}
       </Section>
@@ -528,8 +624,9 @@ export function UndersidePanel({ d, set, model }: PanelProps) {
         <Slider label="Engrave depth" unit="mm" min={0.2} max={Math.max(0.3, u.floor - 0.4)} step={0.05} def={D0.under.depth} value={Math.min(u.depth, u.floor - 0.4)} onChange={(v) => up({ depth: v })} tip="How deep the letters are cut. It can't go deeper than the floor allows." />
       </Section>
       <Section title="Base">
+        <ShellFill d={d} set={set} model={model} />
         <Toggle label="Rubber-feet dimples" checked={u.feet} onChange={(v) => up({ feet: v })} tip="Four shallow 8 mm round pockets. Stick small rubber bumpers in them so the clicker doesn't slide on the desk." />
-        <Slider label="Floor thickness" unit="mm" min={1} max={4} step={0.1} def={D0.under.floor} value={u.floor} onChange={(v) => up({ floor: v })} tip="How thick the bottom of the shell is. Thicker = sturdier and allows deeper engraving." />
+        <Slider label={d.shell.fill ? "Floor under socket" : "Floor thickness"} unit="mm" min={1} max={4} step={0.1} def={D0.under.floor} value={u.floor} onChange={(v) => up({ floor: v })} tip="How thick the bottom of the shell is. Thicker = sturdier and allows deeper engraving." />
       </Section>
     </>
   );
@@ -542,17 +639,18 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
   const total = lidZ + lidT, H = 190, k = (H - 22) / total, Y = (z: number) => H - 10 - z * k;
   const dome = d.mech.kind === "dome";
   // socket: clicker-base (dome set) or clicker-base2 (stem set); switch housing from plate to top
-  const sk = dome ? { bot: 0, top: 18, w: 52, plate: 12, house: 18.6 } : { bot: 0, top: 10, w: 40, plate: 8.6, house: 15.2 };
+  const plate = model.dims.plateZ;
+  const sk = { bot: 0, top: plate + (dome ? 6 : 1.4), w: dome ? 52 : 40, plate, house: plate + 6.6 };
   const capZ = sk.house + d.fit.seat, capH = dome ? 10 : 4.2;
   const inset = d.fit.guide && !d.shell.skirt;
-  const gh = d.fit.travel + d.fit.guideDepth;
+  const gh = model.dims.guideH;
   // labels with leader lines, nudged apart so they never overlap
   const raw = [
     { y: Y(lidZ + lidT / 2), t: "Button top", ax: 154 },
     { y: (Y(lidZ) + Y(shellH)) / 2, t: `Press gap ${d.fit.travel.toFixed(1)} mm`, ax: 164, bold: true },
     { y: Y(capZ + capH / 2), t: dome ? "Dome cap" : "Plug (top2)", ax: dome ? 108 : 100 },
     { y: Y((sk.plate + sk.house) / 2), t: "Switch", ax: 113 },
-    { y: Y((sk.bot + sk.top) / 2), t: dome ? "Socket (base)" : "Socket (base2 hole)", ax: 95 + sk.w / 2 },
+    { y: Y((sk.bot + sk.top) / 2), t: d.fit.mxClearance ? "MX socket" : dome ? "Socket (base)" : "Socket (base2 hole)", ax: 95 + sk.w / 2 },
     { y: Y(shellH * 0.25), t: `Shell ${shellH.toFixed(1)} mm`, ax: 150 },
   ].sort((a, b) => a.y - b.y);
   const labels: (typeof raw[number] & { ly: number })[] = [];
@@ -560,7 +658,7 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
   return (
     <svg viewBox={`0 0 290 ${H}`} className="w-full rounded-xl bg-sunk">
       <rect x="40" y={Y(shellH)} width="110" height={shellH * k} rx="5" fill="#e9e4da" stroke="#0002" />
-      <rect x="49" y={Y(shellH)} width="92" height={(shellH - d.under.floor) * k} fill="var(--sunk)" />
+      <rect x="49" y={Y(shellH)} width="92" height={(shellH - model.dims.floorZ) * k} fill="var(--sunk)" />
       <rect x={95 - sk.w / 2} y={Y(sk.top)} width={sk.w} height={(sk.top - sk.bot) * k} rx="2" fill="#cfc8bb" />
       <rect x="77" y={Y(sk.house)} width="36" height={(sk.house - sk.plate) * k} rx="2" fill="#26262c" />
       <rect x={dome ? 82 : 87} y={Y(capZ + capH)} width={dome ? 26 : 16} height={capH * k} rx="3" fill={dome && !d.fit.fuse ? "#fdfcf8" : model.lidColor} stroke="#0003" />
@@ -580,9 +678,10 @@ function StackDiagram({ d, model }: { d: Design; model: Model | null }) {
   );
 }
 
-export function TolerancePanel({ d, set, model }: PanelProps) {
+export function TolerancePanel({ d, set, model, art }: PanelProps) {
   const up = useUpd(set, "fit");
   const f = d.fit;
+  const insetPicture = !!art && edgePicture(d) && d.mech.kind === "stem";
   const [adv, setAdv] = useState(false);
   const setF = (p: Partial<Design["fit"]>) => up({ ...p, preset: "custom" });
   return (
@@ -598,6 +697,8 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
             </button>
           ))}
         </div>
+        <Toggle label="Cherry MX clearance" checked={f.mxClearance} onChange={mxClearance => up({ mxClearance })}
+          tip="Shapes the socket around the MX pins and clips, raises it above the floor and trims the button underside. Export checks the fit again." />
         <Toggle label="Auto-grow to fit the switch" checked={f.autoGrow} onChange={(v) => up({ autoGrow: v })}
           tip="When a shape is too small or too thin for the switch socket, the clicker grows a little by itself instead of showing an error." />
       </Section>
@@ -606,14 +707,18 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
         {f.guide && (
           <>
             <Slider label="Goes in by" unit="mm" min={1} max={8} step={0.5} def={D0.fit.guideDepth} value={f.guideDepth} onChange={(v) => setF({ guideDepth: v })} tip="How far the wall reaches into the base when the button is not pressed." />
+            {d.shell.fill && model && model.dims.guideH < f.guideDepth + (d.starter && d.mech.kind === "stem" ? 0 : f.travel) - .01 &&
+              <Note>The raised floor limits the wall to {model.dims.guideH.toFixed(2)} mm below the lid for a full press.</Note>}
             <Slider label="Thickness" unit="mm" min={1.2} max={3} step={0.1} def={D0.fit.guideWall} value={f.guideWall} onChange={(v) => setF({ guideWall: v })} />
           </>
         )}
       </Section>
       <Section title="How it stacks up" hint="Side view of your clicker, to scale.">
-        {d.starter ? <Note>{d.mech.kind === "stem" ? "The stem sits inside the top. Use Explode and turn the view underneath to inspect the cross." : "The top slides inside the shell. Use Slice to check the fit."}</Note> : <StackDiagram d={d} model={model} />}
-        <Slider label={d.starter ? "Press travel" : "Press gap"} unit="mm" min={3.6} max={7} step={0.05} def={D0.fit.travel} value={f.travel} onChange={(v) => setF({ travel: v })}
-          tip="How far the button can be pressed down. An MX switch moves 4 mm, so keep it a bit more than that. Smaller = the button bottoms out on the shell." />
+        {insetPicture
+          ? <Note>The cap sits inside the shell at rest. After a {MX_STROKE} mm press, the cap surface is level with the rim. Use Switch → Cutaway to inspect the fit.</Note>
+          : d.starter ? <Note>{d.mech.kind === "stem" ? "The stem sits inside the top. Use Explode and turn the view underneath to inspect the cross." : "The top slides inside the shell. Use Slice to check the fit."}</Note> : <StackDiagram d={d} model={model} />}
+        <Slider label={d.starter || insetPicture ? "Press travel" : "Press gap"} unit="mm" min={3.6} max={7} step={0.05} def={D0.fit.travel} value={f.travel} onChange={(v) => setF({ travel: v })}
+          tip={insetPicture ? "Sets the space reserved below the cap for the press. The MX switch moves 4 mm." : "How far the button can be pressed down. An MX switch moves 4 mm, so keep it a bit more than that. Smaller = the button bottoms out on the shell."} />
       </Section>
       <Section title="Fine tuning" action={<button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink">{adv ? "Hide" : "Show"}<ChevronDown className={cx("size-3.5 transition", adv && "rotate-180")} /></button>}>
         {!adv ? <p className="text-xs text-muted">Only needed if a test print came out too tight or too loose.</p> : (
@@ -648,7 +753,11 @@ export function ProjectPanel({ d, model, onSave, onLoad, onStl, name, setName }:
           <div className="flex flex-wrap gap-1.5">{cols.map((c) => <span key={c} className="flex items-center gap-1.5 rounded-full bg-sunk py-1 pl-1 pr-2.5 font-mono text-[11px]"><span className="size-4 rounded-full border border-black/10" style={{ background: c }} />{c}</span>)}</div>
           <Note>{cols.length} filament colour{cols.length === 1 ? "" : "s"} · {model.dims.w.toFixed(0)} × {model.dims.d.toFixed(0)} × {model.dims.top.toFixed(0)} mm assembled.</Note>
           <ul className="list-disc space-y-1.5 pl-4 text-xs text-ink-2">
-            {d.starter ? <>
+            {model.parts.some(p => p.upright) ? <>
+              <li>Print the shell upright and the cap picture side up.</li>
+              <li>{d.relief.stemPad ? "Remove the small round support disc under the cap after printing." : "Support the recessed stem in your slicer and remove supports after printing."}</li>
+              <li>Clear the cross opening, seat the MX switch in the shell and press the cap onto it.</li>
+            </> : d.starter ? <>
               <li>{d.mech.kind === "stem" ? "Print upright with the rim and centre post on the bed. Check bridging inside the pocket and support any raised loop or handle." : "Print upright. Support the underside of the sculpted top and any raised loop or handle."}</li>
               <li>Keep supports clear of the switch socket and stem hole. Check the fit before assembly.</li>
               <li>Seat the MX switch in the shell and press the top onto the stem.</li>

@@ -1,12 +1,18 @@
 "use client";
 import { Shuffle } from "lucide-react";
-import { ACCESSORIES, BREEDS, CAPS, EXPRESSIONS, FLAVOURS, STEMS, type SculptOptions, type Starter } from "@/lib/starters";
+import { BILLS, FRUITS, GILLS, HATS, TOPPER_COLORS, TOPPERS, ACCESSORIES, BREEDS, CAPS, EXPRESSIONS, FLAVOURS, STEMS, type SculptOptions, type Starter } from "@/lib/starters";
 import type { Design } from "@/lib/types";
 import type { SetD } from "./panels";
 import { Btn, Label, Slider, Toggle, cx } from "./ui";
 
 type Palette = Partial<Record<keyof Design["colors"], string>>;
 export const starterColours: Partial<Record<Starter, Palette>> = {
+  capybara: { shell: "Fur", lid: "Topper", trim: "Muzzle and ears", detail: "Face", cream: "Highlights", accent: "Cheeks", extra: "Topper details" },
+  turtle: { shell: "Turtle", lid: "Fruit", trim: "Rind and scales", extra: "Seeds and segments", detail: "Face", cream: "Highlights", accent: "Cheeks" },
+  frog: { shell: "Lily pad", lid: "Frog", cream: "Eyes", detail: "Expression", accent: "Flower and blush", trim: "Crown and pollen", extra: "Jewel" },
+  duck: { shell: "Bathtub", lid: "Duckling", trim: "Bill", extra: "Water", cream: "Foam and rim", detail: "Eyes", accent: "Cheeks" },
+  axolotl: { shell: "Body", lid: "Head", trim: "Gills and freckles", accent: "Fronds and cheeks", detail: "Face", cream: "Highlights", extra: "Name" },
+  ghost: { shell: "Base", lid: "Ghost", trim: "Hat and stem", cream: "Pumpkin and ribbon", detail: "Face", accent: "Cheeks", extra: "Buckle and stars" },
   paw: { shell: "Fur", lid: "Main pad", accent: "Toe beans", cream: "Claws" },
   macaron: { shell: "Lower biscuit", lid: "Upper biscuit", cream: "Filling", trim: "Sprinkles", detail: "Face", accent: "Cheeks" },
   egg: { shell: "Egg white", lid: "Yolk", trim: "Pan", detail: "Face", accent: "Cheeks" },
@@ -33,6 +39,7 @@ function Choices<T extends string>({ label, items, value, change, swatch }: {
 const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items.length)];
 const colours = ["#ed4456", "#bb8ef7", "#ff933e", "#24b1a0", "#ee7aa7", "#6091e6"];
 const breeds = Object.keys(BREEDS) as (keyof typeof BREEDS)[];
+const tubs = { Sky: "#9dc5ff", Mint: "#82d4bd", Rose: "#f6a3c1", Lemon: "#f6cd65", Lilac: "#b7a2ef" };
 const flavours = Object.keys(FLAVOURS) as (keyof typeof FLAVOURS)[];
 
 export function StarterControls({ d, set }: { d: Design; set: SetD }) {
@@ -48,6 +55,52 @@ export function StarterControls({ d, set }: { d: Design; set: SetD }) {
       className="mt-1.5 w-full rounded-xl border border-line bg-sunk px-3 py-2 text-sm font-bold tracking-wide text-ink focus:border-accent focus:outline-none" />
   </label>;
   switch (id) {
+    case "capybara": return <>
+      <Choices label="Pressable topper" items={TOPPERS} value={s.topper} swatch={v => TOPPER_COLORS[v][0]}
+        change={topper => {
+          const [lid, extra] = TOPPER_COLORS[topper];
+          update({ topper }, { lid, extra });
+        }} />
+      {expression}
+    </>;
+    case "turtle": return <>
+      <Choices label="Fruit shell" items={Object.keys(FRUITS) as (keyof typeof FRUITS)[]} value={s.fruit}
+        swatch={v => FRUITS[v][0]} change={fruit => {
+          const [lid, trim, extra] = FRUITS[fruit];
+          update({ fruit }, { lid, trim, extra });
+        }} />
+      <Toggle label="Shell pattern" checked={s.pattern} onChange={pattern => update({ pattern })} />
+      {expression}
+    </>;
+    case "frog": return <>
+      {expression}
+      <Toggle label="Crown" checked={s.crown} onChange={crown => update({ crown })} />
+      <Toggle label="Lily flower" checked={s.lotus} onChange={lotus => update({ lotus })} />
+      <Toggle label="Rosy cheeks" checked={s.cheeks} onChange={cheeks => update({ cheeks })} />
+      <Toggle label="Tongue" checked={s.tongue} onChange={tongue => update({ tongue })} />
+    </>;
+    case "duck": return <>
+      <Choices label="Bathtub" items={["Sky", "Mint", "Rose", "Lemon", "Lilac"] as const}
+        swatch={v => tubs[v]} value={Object.keys(tubs).find(v => tubs[v as keyof typeof tubs] === c.shell)}
+        change={v => update({}, { shell: tubs[v], charm: tubs[v] })} />
+      <Choices label="Hat" items={["None","Bucket","Sailor"] as const} value={s.hat} change={hat => update({ hat })} />
+      <Choices label="Bill" items={BILLS} value={s.bill} change={bill => update({ bill })} />
+      <Slider label="Bubbles" min={0} max={16} value={s.bubbles} def={9} onChange={bubbles => update({ bubbles })} />
+      <Slider label="Water level" min={1} max={4} step={.25} unit="mm" def={2} value={s.water} onChange={water => update({ water })} />
+    </>;
+    case "axolotl": return <>
+      <Choices label="Gill shape" items={GILLS} value={s.gills} change={gills => update({ gills })} />
+      <Toggle label="Freckles" checked={s.freckles} onChange={freckles => update({ freckles })} />
+      {expression}
+      {text("Name on the front")}
+    </>;
+    case "ghost": return <>
+      {expression}
+      <Choices label="Hat" items={HATS} value={s.hat} change={hat => update({ hat })} />
+      <Toggle label="Little pumpkin" checked={s.pumpkin} onChange={pumpkin => update({ pumpkin })} />
+      <Toggle label="Glow filament preview" checked={s.glow} onChange={glow => update({ glow })} />
+      {s.glow && <p className="text-xs text-muted">Use glow-in-the-dark filament for the ghost body when printing.</p>}
+    </>;
     case "paw": return <>
       <Choices label="Animal" items={["Cat", "Dog", "Bear"] as const} value={s.animal} change={animal => update({ animal })} />
       <Choices label="Pad shape" items={["Bean", "Round", "Heart"] as const} value={s.pad} change={pad => update({ pad })} />

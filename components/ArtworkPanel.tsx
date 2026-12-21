@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
+import { isCollectible, STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
 import { useRef, useState } from "react";
 import { Box, Check, Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
 import type { Design } from "@/lib/types";
@@ -165,27 +165,32 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
               ) : gallery === "models" ? (
                 <>
                   <p className="text-xs text-ink-2">Choose a complete clicker to replace this design. You can undo the change.</p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {STARTER_IDS.map(id => {
-                      const item = STARTERS[id];
-                      return (
-                        <button key={id} type="button" aria-pressed={starter === id} onClick={() => {
-                          onStarter(id);
-                          setEditing(true);
-                          scrollPane.current?.scrollTo(0, 0);
-                        }}
-                          className={cx("group relative overflow-hidden rounded-2xl border-2 text-[12px] font-bold transition",
-                            starter === id ? "border-accent bg-accent-soft text-accent" : "border-line hover:border-line-2")}>
-                          <span className="grid place-items-center py-1.5" style={{ backgroundColor: item.background }}>
-                            <Image src={`/starters/${id}.png`} width={108} height={90} unoptimized alt=""
-                              className="drop-shadow-[0_5px_4px_#57273826] transition-transform group-hover:scale-105" />
-                          </span>
-                          <span className="block py-1.5">{item.name}</span>
-                          {starter === id && <Check className="absolute right-1.5 top-1.5 size-5 rounded-full bg-accent p-1 text-white" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {["Collectible characters", "More 3D clickers"].map((heading, group) => (
+                    <section key={heading} className="space-y-2">
+                      <h3 className="text-[13px] font-bold">{heading}</h3>
+                      <div className="grid grid-cols-2 gap-2">
+                        {STARTER_IDS.filter(id => isCollectible(id) === (group === 0)).map(id => {
+                          const item = STARTERS[id];
+                          return (
+                            <button key={id} type="button" aria-pressed={starter === id} onClick={() => {
+                              onStarter(id);
+                              setEditing(true);
+                              scrollPane.current?.scrollTo(0, 0);
+                            }}
+                              className={cx("group relative overflow-hidden rounded-2xl border-2 text-[12px] font-bold transition",
+                                starter === id ? "border-accent bg-accent-soft text-accent" : "border-line hover:border-line-2")}>
+                              <span className="grid place-items-center py-1.5" style={{ backgroundColor: item.background }}>
+                                <Image src={`/starters/${id}.png`} width={108} height={90} unoptimized alt=""
+                                  className="drop-shadow-[0_5px_4px_#57273826] transition-transform group-hover:scale-105" />
+                              </span>
+                              <span className="block py-1.5">{item.name}</span>
+                              {starter === id && <Check className="absolute right-1.5 top-1.5 size-5 rounded-full bg-accent p-1 text-white" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))}
                 </>
               ) : (
                 <div className="grid grid-cols-3 gap-2">

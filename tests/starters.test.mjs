@@ -7,7 +7,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import "tsx";
 
 const { buildModel } = await import("../lib/build.ts");
-const { area, bounds, offset, subtract, inside, sliceMesh } = await import("../lib/geom.ts");
+const { area, bounds, offset, subtract, inside, sliceMesh, intersect } = await import("../lib/geom.ts");
 const { loadModels } = await import("../lib/models.ts");
 const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
 const { STARTER_IDS } = await import("../lib/starters.ts");
@@ -36,12 +36,12 @@ function checkEdges(part) {
 
 // Check sections of the final triangles, including the inside of the post.
 // From the outside in we expect lid, pocket, round boss and open cross.
-function checkPocket(geo, bottom, scale = 1) {
+function checkPocket(geo, bottom, scale = 1, mxClearance = false) {
   const rings = sliceMesh(geo, bottom + .05).sort((a, b) => Math.abs(area([b])) - Math.abs(area([a])));
   assert.equal(rings.length, 4);
   const [, opening, post, cross] = rings.map(r => bounds([r]));
   assert.ok(Math.abs(opening.w - 16.46) < .01);
-  assert.ok(Math.abs(post.w - 5.095 * scale) < .01);
+  assert.ok(Math.abs(post.w - (mxClearance ? 5.025 : 5.095) * scale) < .01);
   assert.ok(Math.abs(cross.w - 4.1 * scale) < .01);
   assert.ok(Math.abs(cross.h - 4.1 * scale) < .01);
   assert.ok(Math.abs(Math.abs(area([rings[3]])) - 9.7875 * scale ** 2) < .03);
@@ -67,7 +67,7 @@ for (const id of STARTER_IDS) {
     assert.ok(Math.abs(lid.boundingBox.min.z - lidZ) < .001);
     assert.ok(lidT - 4.37 >= 1.2);
     assert.ok(lidZ - travel > m.parts.find(p => p.key === "socket").geo.boundingBox.max.z);
-    const cross = checkPocket(lid, lidZ);
+    const cross = checkPocket(lid, lidZ, 1, d.fit.mxClearance);
     assert.ok(Math.hypot(cross.cx - m.mech[0], cross.cy - m.mech[1]) < .002);
     // Check the air space over the switch shoulders up to the plate's
     // full configured travel, including the 4 mm animation stroke.
@@ -279,5 +279,57 @@ test("a thin cup handle stays outside the button path", () => {
   for (let i = 0; i < p.count; i++) {
     if (p.getZ(i) >= m.dims.lidZ - m.dims.travel)
       assert.ok(!inside(m.lidOutline, p.getX(i), p.getY(i)));
+  }
+});
+
+test("the solid floor surrounds the socket across a colour split and preserves the feet", () => {
+  const d = structuredClone(DEFAULT_DESIGN);
+  d.fit.mxClearance = true;
+  d.under.feet = true;
+  d.shell.band = true;
+  d.shell.bandHeight = 7;
+  const hollow = build(d);
+  assert.equal(hollow.dims.floorZ, d.under.floor);
+  d.shell.fill = true;
+  const filled = build(d);
+  const part = (m, key) => m.parts.find(p => p.key === key);
+  const section = (m, key, z) => sliceMesh(part(m, key).geo, z);
+  for (const key of ["shell", "band"]) checkEdges(part(filled, key));
+  assert.deepEqual(section(filled, "shell", .51), section(hollow, "shell", .51));
+  assert.deepEqual(filled.feet, hollow.feet);
+  for (const [key, z] of [["shell", 5.1], ["band", 11.2]]) {
+    const deck = section(filled, key, z);
+    assert.ok(inside(deck, 14, 0));
+    assert.ok(!inside(deck, ...filled.mech));
+    assert.ok(!inside(section(hollow, key, z), 14, 0));
+  }
+  assert.ok(!inside(section(filled, "band", filled.dims.floorZ + .1), 14, 0));
+  assert.deepEqual(part(filled, "socket").geo.attributes.position.array, part(hollow, "socket").geo.attributes.position.array);
+});
+
+test("the loop has a through slot and only sloping or bed-supported lower faces", () => {
+  for (const [id, lift] of [["bunny", 0], ["latte", .6], ["paw", 1], ["heart", 1]]) {
+    const d = starterDesign(id);
+    Object.assign(d.charm, { on: true, angle: 90, lift });
+    const m = build(d);
+    const loop = m.parts.find(p => p.key === "charm");
+    const shell = m.parts.find(p => p.key === "shell");
+    checkEdges(loop);
+    const { position: p, normal: n } = loop.geo.attributes;
+    let slopes = 0;
+    for (let i = 0; i < p.count; i += 3) {
+      if (n.getZ(i) >= -.001) continue;
+      const z = Math.max(p.getZ(i), p.getZ(i + 1), p.getZ(i + 2));
+      if (z < .001) continue;
+      assert.ok(n.getZ(i) >= -Math.SQRT1_2 - .001, id);
+      slopes++;
+    }
+    if (lift) assert.ok(slopes > 0);
+    assert.ok(loop.geo.boundingBox.min.z >= 0);
+    const z = loop.geo.boundingBox.max.z - .7;
+    const tab = sliceMesh(loop.geo, z), base = sliceMesh(shell.geo, z);
+    assert.equal(tab.length, 2);
+    assert.ok(area(intersect(tab, base)) > 1, id + " attaches to shell");
+    assert.ok(!m.notes.some(note => note.includes("needs a little support")));
   }
 });

@@ -13,7 +13,7 @@ const { vtracerOptions } = await import("../lib/vtracer.ts");
 const { visibleLayers, rgbHex } = await import("../lib/colors.ts");
 const { artInMm, buildModel } = await import("../lib/build.ts");
 const { DEFAULT_DESIGN } = await import("../lib/types.ts");
-const { area, intersect, subtract } = await import("../lib/geom.ts");
+const { area, intersect, offset, subtract, union } = await import("../lib/geom.ts");
 
 test("the original kiss emoji produces distinct 3D heart and shadow parts", async () => {
   const text = readFileSync("node_modules/twemoji-svg/dist/1f618.svg", "utf8");
@@ -56,15 +56,13 @@ test("a hug-shaped top follows the picture's notches instead of filling them in"
     const model = buildModel({ design, art, artGeo, fonts: new Map(), models: null, lockedOutline: null, tile: null });
     const k = model.grown;
     const sil = artGeo.silhouette.map((p) => p.map((q) => ({ X: q.X * k, Y: q.Y * k })));
-    if (guide) {
-      // nothing of the top sticks out past the leaves: the gaps between them stay open
-      // (closing the outline by the wall's width used to cover about 9% more)
-      const extra = area(subtract(model.lidOutline, sil));
-      assert.ok(extra < 0.03 * area(sil), `top covers ${extra.toFixed(1)} mm² outside the clover`);
-    } else {
-      // with no inner wall the top is the whole outline, the same shape as the shell under it
-      assert.ok(area(subtract(model.lidOutline, model.outline)) + area(subtract(model.outline, model.lidOutline)) < 0.5);
-    }
+    // The unguided clover needs local support for the socket. Its leaf
+    // notches outside that support must still follow the original art.
+    const permitted = guide ? sil : union(sil, offset(model.socketFoot, design.shell.wall + .5));
+    const extra = area(subtract(model.lidOutline, permitted));
+    assert.ok(extra < 0.03 * area(sil), `top covers ${extra.toFixed(1)} mm² outside the clover`);
+    assert.ok(area(subtract(model.lidOutline, model.cavity)) < .01);
+    assert.ok(area(model.outline) > area(model.cavity));
     // and the top's colour is the clover's own
     assert.equal(model.lidColor, rgbHex(art.palette[0]));
   }

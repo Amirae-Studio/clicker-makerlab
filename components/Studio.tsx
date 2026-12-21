@@ -1,11 +1,13 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
   Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play,
 } from "lucide-react";
-import { DEFAULT_DESIGN, BEDS, migrateDesign, starterDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import { DEFAULT_DESIGN, BEDS, edgePicture, migrateDesign, starterDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import type { SwitchName } from "@/lib/clickSound";
+import type { SwitchView } from "@/lib/cherryMx";
 import type { Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
 import { mmToArt } from "@/lib/build";
@@ -13,6 +15,7 @@ import type { Picked, PickHit } from "./Viewport3D";
 import type { Paths } from "@/lib/geom";
 import { export3mf, exportStlZip, download } from "@/lib/export3mf";
 import { useHistory } from "./useHistory";
+import { FitDialog, type ExportState, type Format } from "./FitDialog";
 import { useModel } from "./useModel";
 import { Btn, cx } from "./ui";
 import { Logo } from "./Logo";
@@ -61,15 +64,26 @@ export default function Studio() {
   const [exploded, setExploded] = useState(true);
   const [slice, setSlice] = useState(false);
   const [play, setPlay] = useState(false);
-  // play: put the clicker together, out of the way of panels, ready to press
-  const startPlay = () => { setPlay(true); setView("3d"); setBedOpen(false); setTab(null); };
+  const [mxName, setMxName] = useState<SwitchName>("Blue");
+  const [mxView, setMxView] = useState<SwitchView | null>("cutaway");
+  const [mxDepth, setMxDepth] = useState(0);
+  const [playView, setPlayView] = useState<SwitchView | null>(null);
+  // Inspection is temporary. Closing the panel restores the previous view.
+  const inspection = play ? playView : tab === "switch" ? mxView : null;
+  const split = !play && (inspection ? inspection === "exploded" : exploded);
+  const cut = inspection ? inspection === "cutaway" : slice;
+  const changeView = (mode: SwitchView) => { setView("3d"); setMxView(mode); };
+  const startPlay = () => { setPlayView(inspection === "exploded" ? null : inspection); setPlay(true); setView("3d"); setBedOpen(false); setTab(null); };
   const endPlay = useCallback(() => setPlay(false), []);
   const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [name, setName] = useState("my-clicker");
   const [locked, setLocked] = useState<Paths | null>(null);
   const [bedOpen, setBedOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<ExportState | null>(null);
+  const exportId = useRef(0);
+  const closeExport = () => { exportId.current++; setExporting(null); };
+  useEffect(() => () => { exportId.current++; }, []);
   const [toast, setToast] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked>([]);
   const [multi, setMulti] = useState(false);
@@ -86,13 +100,16 @@ export default function Studio() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
   // all the heavy geometry runs in a web worker, so the page never freezes
-  const { model, building, error: modelError } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
+  const { model, building, checkExport, error: modelError } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
 
+  // A recessed picture is built from the cap outline. Freezing the larger
+  // shell as the input would add the wall and clearance a second time.
+  const freezeCap = !!art && edgePicture(design) && design.mech.kind === "stem";
   /* eslint-disable react-hooks/set-state-in-effect -- capture the outline at the moment the footprint is frozen */
   useEffect(() => {
-    if (design.shape.lock && !locked && model) setLocked(model.outline);
+    if (design.shape.lock && !locked && model) setLocked(freezeCap ? model.lidOutline : model.outline);
     if (!design.shape.lock && locked) setLocked(null);
-  }, [design.shape.lock, locked, model]);
+  }, [design.shape.lock, freezeCap, locked, model]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
   // picked pieces must still exist in the picture
@@ -141,6 +158,7 @@ export default function Studio() {
 
   // keyboard + paste
   useEffect(() => {
+    if (exporting) return;
     const k = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input,textarea")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) h.redo(); else h.undo(); }
@@ -154,14 +172,37 @@ export default function Studio() {
     };
     window.addEventListener("keydown", k); window.addEventListener("paste", p);
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("paste", p); };
-  }, [h, onNewArt, tracer]);
+  }, [h, onNewArt, tracer, exporting]);
 
   const bed = BEDS.find((b) => b.id === design.bed) ?? BEDS[0];
-  const doExport = async () => {
-    if (!model) return;
-    setExporting(true);
-    try { download(await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji), `${name || "clicker"}.3mf`); setToast("3MF ready. In Bambu Studio use File → Open Project (not Import), so the colours come with it."); }
-    finally { setExporting(false); }
+  const doExport = async (format: Format, optimize = false) => {
+    if (!model || building) return;
+    const id = ++exportId.current;
+    setExporting({ format, phase: optimize ? "fixing" : "checking" });
+    try {
+      const { issues, repair } = await checkExport(optimize);
+      if (id !== exportId.current) return;
+      if (issues.length) {
+        setExporting({ format, phase: optimize ? "unresolved" : "blocked", issues });
+        return;
+      }
+      if (repair) {
+        reset({ design: repair.design, art });
+        setExporting({ format, phase: "fixed", changes: repair.changes });
+        return;
+      }
+      setExporting({ format, phase: "packing" });
+      const file = format === "3MF" ? await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji)
+        : await exportStlZip(model.parts, !!art?.twemoji);
+      if (id !== exportId.current) return;
+      download(file, (name || "clicker") + (format === "3MF" ? ".3mf" : "-stl.zip"));
+      setExporting(null);
+      setToast(model.parts.some(p => p.stage === "support")
+        ? format + " ready. Remove the round support disc before fitting the switch."
+        : format === "3MF" ? "3MF ready. In Bambu Studio use File → Open Project to keep the colours." : "STL pack ready.");
+    } catch (error) {
+      if (id === exportId.current) setExporting({ format, phase: "error", message: error instanceof Error ? error.message : "Couldn’t verify or pack the model." });
+    }
   };
   const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
   const load = () => {
@@ -189,16 +230,24 @@ export default function Studio() {
       case "shell": return <ShellPanel {...props} />;
       case "palette": return <PalettePanel {...props} />;
       case "colors": return design.starter ? <StarterPanel {...props} /> : <ArtColoursPanel art={art} setArt={setArt} d={design} set={setDesign} model={model} onPickPieces={() => { setPicked([]); setMulti(true); }} />;
-      case "switch": return <SwitchPanel {...props} />;
+      case "switch": return <SwitchPanel {...props} preview={view === "3d" ? inspection : null} onPreview={changeView}
+        depth={mxDepth} onDepth={setMxDepth} mxName={mxName} onMxName={setMxName} />;
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
-      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)} />;
+      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={() => doExport("STL")} />;
       default: return null;
     }
   })();
   const cur = TABS.find((t) => t.id === tab);
-  const toggleTab = (t: Tab) => { endPlay(); setTab((c) => (c === t ? null : t)); };
+  const openTab = (t: Tab | null) => {
+    if (t === "switch" && tab !== t) {
+      setMxView("cutaway");
+      setMxDepth(0);
+    }
+    setTab(t);
+  };
+  const toggleTab = (t: Tab) => { endPlay(); openTab(tab === t ? null : t); };
 
   const seg = (on: boolean) => cx("flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition", on ? "bg-sunk text-ink ring-1 ring-line-2" : "text-ink-2 hover:bg-sunk hover:text-ink");
   const tog = (on: boolean) => cx("flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-xs font-semibold transition", on ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink");
@@ -215,10 +264,12 @@ export default function Studio() {
       <button type="button" onClick={() => setTab(null)} aria-label="Close panel" title="Close" className="grid size-8 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>
     </header>
   );
+  const compactSwitch = !wide && tab === "switch" && view === "3d";
   const panelBox = cx(card, "absolute left-3 top-3 z-20 flex max-h-[calc(100%-24px)] w-[344px] flex-col overflow-hidden !bg-panel");
 
   return (
     <div className="flex h-full flex-col bg-bg text-ink">
+      {exporting && <FitDialog state={exporting} ready={!!model && !building} close={closeExport} run={doExport} />}
       {/* top bar */}
       <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
         <Logo />
@@ -252,7 +303,7 @@ export default function Studio() {
         </div>
         <Btn variant="outline" className="h-9" onClick={load}>Open</Btn>
         <Btn variant="outline" className="h-9" onClick={save}>Save</Btn>
-        <button type="button" className="export-key" onClick={doExport} disabled={!model || building || exporting}><Download className="size-4" />{exporting ? "Packing…" : "Export 3MF"}</button>
+        <button type="button" className="export-key" onClick={() => doExport("3MF")} disabled={!model || building || !!exporting}><Download className="size-4" />Export 3MF</button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -279,12 +330,13 @@ export default function Studio() {
 
       {/* everything floats over the viewport */}
       <main className="relative min-w-0 flex-1 overflow-hidden bg-viewport">
-        <div className="absolute inset-0">
+        <div className={cx("absolute inset-0", compactSwitch && "!bottom-[45%]")}>
         {view === "3d" ? (
           <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
-            starter={design.starter} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
+            starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
-            opts={{ exploded: exploded && !play, slice: slice && !play, bed, plate, dark }} />
+            mxName={mxName} onMxName={setMxName}
+            opts={{ exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed, plate, dark }} />
         ) : (
           <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}
             onSelect={pickText}
@@ -303,7 +355,7 @@ export default function Studio() {
 
         {/* floating panel */}
         {cur && tab !== "art" && (
-          <section key={tab} className={cx(panelBox, "pop-in")}>
+          <section key={tab} className={cx(panelBox, "pop-in", compactSwitch && "!top-auto bottom-2 !max-h-[44%] !w-[calc(100%-24px)]")}>
             {panelHead(cur.label)}
             <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">{panel}</div>
           </section>
@@ -326,8 +378,8 @@ export default function Studio() {
           {view === "3d" && (
             <>
               <span className="mx-1 h-5 w-px bg-line" />
-              <button type="button" aria-pressed={exploded} title={exploded ? "Put the parts back together" : "Pull the parts apart"} className={tog(exploded)} onClick={() => setExploded(!exploded)}><UnfoldVertical className="size-3.5" />Explode</button>
-              <button type="button" aria-pressed={slice} title="Cut it in half to see inside" className={tog(slice)} onClick={() => setSlice(!slice)}><Scissors className="size-3.5" />Slice</button>
+              <button type="button" aria-pressed={split} title={split ? "Put the parts back together" : "Pull the parts apart"} className={tog(split)} onClick={() => { setMxView(null); setExploded(!split); setSlice(inspection ? false : cut); }}><UnfoldVertical className="size-3.5" />Explode</button>
+              <button type="button" aria-pressed={cut} title="Cut it in half to see inside" className={tog(cut)} onClick={() => { setMxView(null); setSlice(!cut); setExploded(inspection ? false : split); }}><Scissors className="size-3.5" />Slice</button>
             </>
           )}
           <span className="mx-1 h-5 w-px bg-line" />
@@ -336,7 +388,9 @@ export default function Studio() {
 
         {/* status */}
         <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2">
-          {model && (
+          {compactSwitch ? null : inspection === "isolated" && view === "3d" ? (
+            <span className={cx(card, "px-3.5 py-2 text-xs font-semibold text-ink-2")}>Cherry MX {mxName} · 15.65 × 16.95 × 18.05 mm</span>
+          ) : model && (
             <div className={cx(card, "flex items-center gap-3 px-3.5 py-2 text-xs font-semibold text-ink-2")}>
               <span className="tabular-nums">{model.dims.w.toFixed(1)} × {model.dims.d.toFixed(1)} × {model.dims.top.toFixed(1)} mm</span>
               <span className="h-3 w-px bg-line" />
@@ -351,7 +405,7 @@ export default function Studio() {
         )}
         <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex w-[232px] flex-col items-stretch gap-2">
           {modelError && <div role="alert" className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900">{modelError}</div>}
-          {model && model.notes.map((w) => (
+          {!inspection && model && model.notes.map((w) => (
             <div key={w} className="pop-in pointer-events-auto flex gap-2 rounded-xl border border-mint/25 bg-panel px-3 py-2.5 text-xs font-medium text-ink-2 shadow-soft">
               <Sparkles className="size-4 shrink-0 text-mint" />{w}
             </div>
@@ -362,7 +416,7 @@ export default function Studio() {
               {!design.fit.autoGrow && <button type="button" onClick={() => setDesign((d) => ({ ...d, fit: { ...d.fit, autoGrow: true } }))} className="ml-6 mt-1.5 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white">Fix it for me</button>}
             </div>
           ))}
-          {filaments.length > 0 && (
+          {!inspection && filaments.length > 0 && (
             <div className={cx(card, "hidden px-3 pb-3 pt-2.5 lg:block")}>
               <div className="mb-2 text-xs font-semibold text-muted">Load these filaments</div>
               <div className="grid grid-cols-4 gap-x-1.5 gap-y-2">

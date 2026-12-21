@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { Font } from "opentype.js";
 import {
-  type Paths, area, bar, bounds, circle, connect, deepestPoint, edgeDist, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
+  type Paths, area, bounds, circle, connect, deepestPoint, edgeDist, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
   mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
   translate, union, toPts, islands, sliceMesh,
 } from "./geom";
@@ -11,12 +11,17 @@ import { sculpt, starterOutline, wallProfile } from "./sculpt";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
 import { colorOf, visibleLayers } from "./colors";
+import { MX_STROKE, mxAngle } from "./cherryMx";
+import { keychain } from "./keychain";
+import { mxSocket, relievePost } from "./mxSocket";
+import { edgePicture } from "./types";
+import { edgeCap, POST_INSET, PAD_HEIGHT, PAD_RADIUS } from "./edgeCap";
 import { recessedLid } from "./recessedLid";
 import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
-export type Stage = "shell" | "lid" | "cap" | "switch";
-export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean }
+export type Stage = "shell" | "lid" | "cap" | "switch" | "support";
+export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean; upright?: boolean }
 export interface Region {
   idx: number; color: string; paths: Paths; z: number; h: number;
   /** index into art.pieces when this is a single edited piece */ piece?: number;
@@ -36,7 +41,7 @@ export interface Model {
   mechAngle: number;
   socketFoot: Paths;
   charm: Paths;
-  dims: { travel: number; shellH: number; lidZ: number; lidT: number; top: number; w: number; d: number };
+  dims: { dome: boolean; plateZ: number; floorZ: number; guideH: number; travel: number; shellH: number; lidZ: number; lidT: number; top: number; w: number; d: number };
   warnings: string[];
   /** friendly notes about automatic fixes */
   notes: string[];
@@ -194,18 +199,6 @@ function squareAt(m: [number, number], w: number, r: number, deg = 0): Paths {
 /** Switch angles to try, straight first. The socket is square, so ±45° covers every turn. */
 const SWITCH_ANGLES = [0, 7.5, -7.5, 15, -15, 22.5, -22.5, 30, -30, 37.5, -37.5, 45];
 
-/** Point where a ray from (cx,cy) at angle a leaves the area. */
-function edgeAlong(a: Paths, cx: number, cy: number, ang: number): [number, number] {
-  const dx = Math.cos(ang), dy = Math.sin(ang);
-  let last: [number, number] = [cx, cy];
-  for (let t = 0; t < 400; t += 0.25) {
-    const x = cx + dx * t, y = cy + dy * t;
-    if (inside(a, x, y)) last = [x, y];
-    else if (t > 2 && !inside(a, x + dx, y + dy) && !inside(a, x + dx * 4, y + dy * 4)) break;
-  }
-  return last;
-}
-
 /* ------------------------------------------------------------------ */
 /* Main build                                                          */
 /* ------------------------------------------------------------------ */
@@ -294,11 +287,15 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- mechanism placement (auto-grows the shape until the switch fits) ---------- */
   const sock = d.fit.sockScale;
   const dome = d.mech.kind === "dome";
+  const picture = !!art && edgePicture(d) && !dome;
   const sockW = dome ? 24 : 15.7 + 2 * BASE2_WALL;
   const foot = (m: [number, number], deg = 0) => squareAt(m, sockW * sock, dome ? 2.4 : 0.8, deg);
   const half = (sockW * sock) / 2;
   // with the inner wall on, the socket must also stay inside the wall, so the wall can run full height all round
-  const room = d.fit.guide && !d.shell.skirt ? d.fit.skirtGap + d.fit.guideWall + 0.8 : d.starter ? d.fit.skirtGap : 0;
+  // A filled shell needs a continuous ledge around the socket pocket,
+  // even at a re-entrant corner of the resampled picture outline.
+  const room = d.fit.guide && !d.shell.skirt ? d.fit.skirtGap + d.fit.guideWall + 0.8
+    : d.starter ? d.fit.skirtGap : picture && d.shell.fill ? .3 : 0;
   // the room the socket may use: the cavity, shrunk by the inner wall when it is on
   const zoneOf = (cav: Paths) => (cav.length ? offset(cav, 0.05 - room) : []);
   const fitsZone = (zone: Paths, m: [number, number], deg = 0) => zone.length > 0 && area(subtract(foot(m, deg), zone)) <= 0.4;
@@ -409,24 +406,40 @@ export function buildModel(inp: BuildInput): Model {
     outline = bodyOutline(d, outline);
     ob = bounds(outline)!;
   }
-  const recessed = !!d.starter && !dome;
+  const sculptedPocket = !!d.starter && !dome;
+  const recessed = sculptedPocket || picture;
   const capH = dome ? 10 : recessed ? 0 : 4.2;
-  const capZ = (dome ? HOUSING_TOP : HOUSING_TOP_B2) + d.fit.seat;
-  // The top3 post ends flush with the moving lid. Leave 1.23 mm above
-  // its 4.37 mm pocket and add any extra height above the recess.
+  const optimized = d.fit.mxClearance;
+  const originalPlate = dome ? 12 : BASE2_PLATE;
+  // Keep at least .16 mm between the end of the bore and the shell floor.
+  const plateZ = optimized ? Math.max(originalPlate, d.under.floor + 8.2) : originalPlate;
+  const housingTop = (dome ? HOUSING_TOP : HOUSING_TOP_B2) + (plateZ - originalPlate);
+  const capZ = housingTop + d.fit.seat;
+  // Add height above either recessed stem so the cross stays seated.
   const riser = recessed ? 0 : d.shell.extra;
-  const lidZ = capZ + capH + riser;
-  const lidT = recessed ? Math.max(5.6, d.relief.lid) + d.shell.extra : d.relief.lid;
-  if (recessed && capZ - d.fit.travel + 4.35 < HOUSING_TOP_B2 + .04)
+  // The reference picture cap extends below the end of its stem.
+  const lidZ = capZ + capH + riser - (picture ? POST_INSET : 0);
+  const lidT = picture ? Math.max(6.8, d.relief.edgeLid) + d.shell.extra
+    : sculptedPocket ? Math.max(5.6, d.relief.lid) + d.shell.extra : d.relief.lid;
+  if (sculptedPocket && capZ - d.fit.travel + 4.35 < housingTop + .04)
     warnings.push("The recessed top may hit the switch housing on a full press. Raise the keycap seat or reduce press travel.");
   // Sculpted buttons slide inside the rim, even without the optional guide.
   const rim = d.starter === "latte" ? 2.6 : d.starter === "macaron" ? -Math.min(2, lidT - .5) : d.starter === "egg" ? -.25 : .5;
-  const shellH = d.starter ? lidZ + lidT + rim : lidZ - d.fit.travel;
+  // On an edge picture the cap itself guides the press. Its shoulder
+  // ends level with the rim at full stroke, with the artwork still raised.
+  const shellH = picture ? lidZ + lidT - MX_STROKE
+    : d.starter ? lidZ + lidT + rim : lidZ - d.fit.travel;
   const texDepth = d.shell.texture === "smooth" ? 0 : d.shell.depth;
 
   /* ---------- lid footprint ---------- */
   let lidOutline = lidShape ?? outline;
-  if (d.shell.skirt) lidOutline = solid(offset(outline, d.fit.skirtGap + texDepth + 1.6));
+  if (picture) {
+    // Size the shell around the finished cap, after switch placement and
+    // auto-grow. Keep the artwork, pocket and switch axis in cap coordinates.
+    cavity = solid(offset(lidOutline, d.fit.skirtGap));
+    outline = solid(offset(lidOutline, wall + d.fit.skirtGap));
+    ob = bounds(outline)!;
+  } else if (d.shell.skirt) lidOutline = solid(offset(outline, d.fit.skirtGap + texDepth + 1.6));
   // with the inner wall, the whole top sinks into the base: nothing sticks out. A hug shape's top keeps
   // the picture's exact outline (the wall wraps round it); others are exactly the wall's size.
   else if (d.fit.guide && !d.starter) {
@@ -505,12 +518,21 @@ export function buildModel(inp: BuildInput): Model {
   const inlayD = Math.min(0.8, lidT - 0.8);
   const lidFoot = squareAt(mech, recessed ? 16.48 : dome ? 18 : 6, recessed ? 1.4 : 2, mechA);
   const fitsLid = area(subtract(lidFoot, lidOutline)) <= (recessed ? .001 : .4);
-  if (recessed && !fitsLid) throw new Error("The stem pocket extends outside the top. Centre the switch or enable Auto-grow in Fit.");
-  if (recessed && !models) throw new Error("Could not load the recessed stem. Reload the page to retry.");
-  const plate = recessed && models
-    ? recessedLid(lidOutline, lidZ, lidT, models.recess, mech, mechA, d.fit.capScale)
-    : extrude(lidOutline, lidT, lidZ, round);
-  if (plate) parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true });
+  if (sculptedPocket && !fitsLid) throw new Error("The stem pocket extends outside the top. Centre the switch or enable Auto-grow in Fit.");
+  if (sculptedPocket && !models) throw new Error("Could not load the recessed stem. Reload the page to retry.");
+  const post = (g: THREE.BufferGeometry) => optimized ? relievePost(g, d.fit.capScale) : g;
+  // For an undersized picture, show the blank cap with a placement
+  // warning. The export check blocks it until the pocket can be cut.
+  const plate = picture && fitsLid
+    ? edgeCap(lidOutline, lidZ, lidT, round, mech, mechA, d.fit.capScale, optimized)
+    : sculptedPocket && models
+      ? recessedLid(lidOutline, lidZ, lidT, post(models.recess), mech, mechA, d.fit.capScale)
+      : extrude(lidOutline, lidT, lidZ, round);
+  if (plate) parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true, upright: picture });
+  if (picture && fitsLid && d.relief.stemPad) {
+    const pad = extrude(circle(...mech, PAD_RADIUS, 96), PAD_HEIGHT, lidZ)!;
+    parts.push({ key: "stem-pad", name: "Remove before assembly", geo: pad, color: lidColor, stage: "support", print: true });
+  }
   if (d.relief.style === "inlay" && regions.length) {
     // Slicers give the overlap to the colours listed first in printGroups.
     regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + 0.02 + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
@@ -547,31 +569,40 @@ export function buildModel(inp: BuildInput): Model {
     if (g) parts.push({ key: "riser", name: "Riser", geo: g, color: lidColor, stage: "lid", print: true });
   }
 
-  // A recessed lid already runs inside the bore. Its guide needs only
+  // A sculpted lid already runs inside the bore. Its guide needs only
   // the requested extension, with room above the floor at full travel.
   const stroke = Math.max(4.6, d.fit.travel);
+  // Fill only up to the socket rim. Keep the complete press path above
+  // that deck, even for a low seat or a long travel setting.
+  const sockTop = plateZ + (dome ? 6 : 1.4);
+  const deck = d.shell.fill && models && fits(cavity, mech, mechA)
+    ? Math.min(sockTop - .02, lidZ - stroke - .45) : d.under.floor;
+  const floorZ = Math.max(d.under.floor, deck);
   const extension = recessed && d.fit.guide
-    ? Math.max(0, Math.min(d.fit.guideDepth, lidZ - stroke - d.under.floor - .6)) : 0;
+    ? Math.max(0, Math.min(d.fit.guideDepth, lidZ - stroke - floorZ - .6)) : 0;
+  const requested = recessed ? extension : d.fit.travel + d.fit.guideDepth;
+  const guideH = d.shell.fill ? Math.max(0, Math.min(requested, lidZ - stroke - floorZ - .45)) : requested;
   /* ---------- inner wall: hangs under the top and slides down inside the base ---------- */
   const joinToLid: THREE.BufferGeometry[] = [];
   if (d.fit.guide) {
     // starts right at the edge of the button top and follows its shape all the way round
     const outer = d.shell.skirt ? offset(cavity, -d.fit.skirtGap) : lidOutline;
     const ring = subtract(outer, offset(outer, -d.fit.guideWall));
-    // where the wall passes over the switch socket it stays whole but ends higher, so a full
-    // press never reaches the socket: no gaps in the wall
-    // Use the same cutter on both halves. Re-cutting with the rounded result
-    // can leave tiny slivers where the guide runs alongside the socket.
-    const clearance = offset(foot(mech, mechA), 0.8);
-    const overSock = intersect(ring, clearance);
-    const free = subtract(ring, clearance);
-    const gh = recessed ? extension : d.fit.travel + d.fit.guideDepth;
-    const g = area(free) > 0.5 ? extrude(free, gh + 0.05, lidZ - gh, 0) : null;
-    if (g) joinToLid.push(g);
-    const sockTop = dome ? 18 : 10; // top of the socket block in the base
+    const gh = guideH;
     const sh = Math.min(gh, lidZ - (sockTop + d.fit.travel + 0.6));
-    const g2 = area(overSock) > 0.05 && sh > 0.3 ? extrude(overSock, sh + 0.05, lidZ - sh, 0) : null;
-    if (g2) joinToLid.push(g2);
+    // A deep emoji notch can cross the housing. Cut the swept footprint
+    // out of one continuous guide to avoid coincident faces at the split.
+    const clearance = optimized && sh >= gh
+      ? squareAt(mech, dome ? 20 : 17.9, .45, mechA)
+      : offset(socketFoot, optimized ? .35 : .8);
+    const free = subtract(ring, clearance);
+    const g = gh > .05 && area(free) > 0.5 ? extrude(free, gh + 0.05, lidZ - gh, 0) : null;
+    if (g) joinToLid.push(g);
+    if (!optimized && sh > .3) {
+      const overSock = intersect(ring, clearance);
+      const short = area(overSock) > .05 ? extrude(overSock, sh + .05, lidZ - sh, 0) : null;
+      if (short) joinToLid.push(short);
+    }
   }
 
   /* ---------- keycap / stem plug from the supplied models ---------- */
@@ -583,11 +614,15 @@ export function buildModel(inp: BuildInput): Model {
     } else if (!recessed) {
       // top2 turned over: the flat end joins the button top, the chamfered end meets the switch stem.
       // It reaches 0.05 mm into the top so the two print as one solid piece.
-      const plug = place(stemUp(models.stem), mech[0], mech[1], capZ + riser + 0.05, d.fit.capScale, mechA);
+      const plug = place(post(stemUp(models.stem)), mech[0], mech[1], capZ + riser + 0.05, d.fit.capScale, mechA);
       if (riser > 0.2) plug.translate(0, 0, -riser); // the riser block fills the gap above it
       joinToLid.push(plug);
     }
-    if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock, mechA), color: d.colors.shell, stage: "shell", print: true });
+    if (optimized) {
+      const block = foot([0, 0]);
+      const geo = place(mxSocket(block, plateZ, dome, sock), mech[0], mech[1], 0, 1, mxAngle(mechA, dome));
+      parts.push({ key: "socket", name: "Switch socket (MX clearance)", geo, color: d.colors.shell, stage: "shell", print: true });
+    } else if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock, mechA), color: d.colors.shell, stage: "shell", print: true });
     else {
       // socket block with clicker-base2 cut out of it, slab by slab between the file's own heights
       const hole = place(models.slimSocket, mech[0], mech[1], BASE2_Z, sock, mechA);
@@ -662,13 +697,19 @@ export function buildModel(inp: BuildInput): Model {
   const creamBand = d.starter === "macaron" && !d.shell.band;
   const shell = buildShell(outline, {
     bowl,
-    inner: d.starter ? cavity : undefined,
+    inner: d.starter || picture ? cavity : undefined,
+    // Overlap the solid outer socket wall slightly so rounding during
+    // export cannot leave a slit. Stop .02 mm below the rim to avoid
+    // overlapping top faces while leaving the switch and pin bores open.
+    fill: floorZ > d.under.floor ? { height: floorZ, pocket: offset(socketFoot, -.15)[0] } : undefined,
     height: shellH, wall, floor: d.under.floor, texture: d.shell.texture === "custom" && !tile ? "smooth" : d.shell.texture, depth: d.shell.depth,
     period: d.shell.period, twist: d.shell.twist, soft: d.shell.soft, softBottom: d.shell.softBottom,
     band: d.shell.band ? d.shell.bandHeight : creamBand ? d.sculpt.filling : 0,
     tabPocket: magnet.length ? { contour: magnet[0], depth: 2.1 } : undefined,
     recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
-    tile, rows: d.shell.custom.rows, relief: profile,
+    tile, rows: d.shell.custom.rows, relief: profile, detail: d.shell.detail,
+    grid: { gap: d.shell.custom.gap, offset: d.shell.custom.offset, shift: d.shell.custom.shift },
+    scatter: d.shell.custom.scatter ? { amount: d.shell.custom.amount, spin: d.shell.custom.spin, sizeMix: d.shell.custom.sizeMix, seed: d.shell.custom.seed } : null,
   });
   const shellColor = d.starter === "egg" && d.sculpt.pan ? d.colors.trim : d.colors.shell;
   if (shell) {
@@ -679,21 +720,11 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- keychain charm ---------- */
   let charm: Paths = [];
   if (d.charm.on) {
-    const ang = (d.charm.angle * Math.PI) / 180;
-    const atFoot = bowl ? bowl.depth * Math.max(0, 1 - d.charm.lift * (shellH - d.charm.thick - .4) / bowl.height) ** 1.85 : 0;
-    const [px, py] = edgeAlong(atFoot ? offset(outline, -atFoot) : outline, ob.cx, ob.cy, ang);
-    const dir: [number, number] = [Math.cos(ang), Math.sin(ang)];
-    const R = d.charm.ring, out = R + texDepth + 0.6, c: [number, number] = [px + dir[0] * out, py + dir[1] * out];
-    const hole = Math.min(d.charm.hole, R - 1.2);
-    charm = union(circle(c[0], c[1], R, 56), bar([px - dir[0] * 2.5, py - dir[1] * 2.5], c, R * 1.3));
-    charm = subtract(subtract(charm, circle(c[0], c[1], hole, 48)), cavity);
-    const th = Math.min(d.charm.thick, shellH - 1);
-    // lift: 0 = sits on the bed, 1 = flush with the top of the shell (minus the skirt)
-    const zTop = shellH - (d.shell.skirt ? d.fit.travel + 2.2 : 0.4) - th;
-    const z = Math.max(0, Math.min(zTop, zTop * d.charm.lift));
-    const g = extrude(charm, th, z, 0.5);
-    if (g) parts.push({ key: "charm", name: "Keychain loop", geo: g, color: d.colors.charm, stage: "shell", print: true });
-    if (z > 0.5) notes.push("The raised keychain loop needs a little support under it when printing.");
+    const loop = keychain(outline, cavity, d, shellH, texDepth, bowl);
+    if (loop) {
+      charm = loop.footprint;
+      parts.push({ key: "charm", name: "Keychain loop", geo: loop.geo, color: d.colors.charm, stage: "shell", print: true });
+    } else warnings.push("The keychain loop cannot attach here. Move it along the wall or reduce the ring size.");
   }
 
   const all = union(outline, union(lidOutline, charm));
@@ -710,6 +741,6 @@ export function buildModel(inp: BuildInput): Model {
   }
   return {
     parts, outline, lidOutline, cavity, lidColor, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, magnet, artMap: artGeo?.map ?? null,
-    dims: { travel: d.fit.travel, shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
+    dims: { dome, plateZ, floorZ, guideH: d.fit.guide ? guideH : 0, travel: d.fit.travel, shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
   };
 }

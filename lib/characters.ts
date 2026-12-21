@@ -4,7 +4,8 @@ import { bead, contour, cord, pillow, tau, turned, mould, ovalSection, type XY, 
 import { lettering } from "./lettering";
 import type { Part } from "./build";
 import type { Design } from "./types";
-import type { SculptOptions } from "./starters";
+import { collectibleOutline } from "./collectibles";
+import { isCollectible, type SculptOptions } from "./starters";
 
 type Character = "paw" | "egg" | "macaron" | "panic" | "cat" | "mushroom";
 type Mesh = THREE.BufferGeometry;
@@ -41,6 +42,7 @@ function eggRadius(style: SculptOptions["white"], a: number) {
 
 export function bodyOutline(d: Design, base: Paths): Paths {
   const s = d.sculpt, R = bounds(base)!.w / 2;
+  if (isCollectible(d.starter)) return collectibleOutline(d.starter, R, base);
   const smoothJoin = (paths: Paths) => solid(offset(offset(union(base, paths), 2.8), -2.8));
   switch (d.starter) {
     case "paw": return smoothJoin([...circle(0, -.085 * R, 1.1 * R, 144),

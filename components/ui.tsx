@@ -122,7 +122,7 @@ export function Toggle({ label, checked, onChange, tip, icon }: { label: ReactNo
   return (
     <div className="flex w-full items-center justify-between gap-3">
       <span className="flex items-center gap-2">{icon}<Label tip={tip}>{label}</Label></span>
-      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+      <button type="button" role="switch" aria-label={typeof label === "string" ? label : undefined} aria-checked={checked} onClick={() => onChange(!checked)}
         className={cx("relative h-[22px] w-10 shrink-0 rounded-full transition-colors", checked ? "bg-accent" : "bg-line-2")}>
         <span className={cx("absolute top-[3px] size-4 rounded-full bg-white shadow transition-all", checked ? "left-[21px]" : "left-[3px]")} />
       </button>

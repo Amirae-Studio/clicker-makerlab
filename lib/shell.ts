@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Paths, type Pt, SC, offset, mainContour, resample, isOuter } from "./geom";
+import { type Paths, type Pt, SC, toPts, offset, mainContour, resample, isOuter } from "./geom";
 
 /** Surface textures that can be sculpted into the outside wall of the shell. */
 export type Texture =
@@ -66,6 +66,8 @@ export interface ShellOpts {
   /** Round vessels narrow below the lowest moving surface. */
   bowl?: { depth: number; height: number; inner: boolean };
   floor: number;
+  /** Raised interior around the socket, leaving the original underside intact. */
+  fill?: { height: number; pocket: Pt[] };
   texture: Texture;
   depth: number;     // mm the texture stands proud
   period: number;    // mm between repeats
@@ -84,6 +86,101 @@ export interface ShellOpts {
   /** custom pattern tile + how many rows of it up the wall (0 = keep the tile square) */
   tile?: TileSampler | null;
   rows?: number;
+  /** mesh detail 1..5: higher keeps small patterns crisp */
+  detail?: number;
+  /** scatter the custom tile at random spots instead of a lined-up grid */
+  scatter?: Scatter | null;
+  /** lined-up grid: mm of plain wall between tiles, and every other column (or row) shifted by this share of a tile */
+  grid?: { gap: number; offset: number; shift: "cols" | "rows" };
+}
+
+export interface Scatter {
+  /** 0..1 share of the wall a lined-up grid would cover */
+  amount: number;
+  /** random rotation either way, in degrees */
+  spin: number;
+  /** 0..1 how much stamps vary in size */
+  sizeMix: number;
+  seed: number;
+}
+
+/** Small seeded random generator (mulberry32). */
+function rng(seed: number) {
+  let a = (Math.floor(seed * 9973) ^ 0x9e3779b9) >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/**
+ * Height sampler over the unrolled wall (s = mm around, z = mm up) with copies of the tile
+ * at random, evenly spread spots. Overlapping copies merge (the higher one wins).
+ */
+export function scatterSampler(L: number, H: number, w: number, tile: TileSampler, o: Scatter): (s: number, z: number) => number {
+  const rand = rng(o.seed || 1);
+  const h = w * tile.aspect;
+  const n = Math.max(1, Math.min(1500, Math.round(Math.max(0.02, o.amount) * (L * H) / (w * h))));
+  type St = { x: number; z: number; c: number; sn: number; sw: number; sh: number; r: number };
+  const st: St[] = [];
+  const wrap = (d: number) => d - L * Math.round(d / L);
+  for (let k = 0; k < n; k++) {
+    const sc = 1 - Math.min(1, o.sizeMix) * 0.55 * rand();
+    const sw = w * sc, sh = h * sc;
+    const m = Math.min(H / 2, sh * 0.3);
+    // best of a few candidates: the one farthest from the stamps already placed
+    let best: [number, number] = [0, 0], bestD = -1;
+    for (let t = 0; t < 10; t++) {
+      const x = rand() * L, z = m + rand() * Math.max(0, H - 2 * m);
+      let d = Infinity;
+      for (const q of st) d = Math.min(d, Math.hypot(wrap(x - q.x), z - q.z) - q.r);
+      if (d > bestD) { bestD = d; best = [x, z]; }
+    }
+    const a = ((rand() * 2 - 1) * o.spin * Math.PI) / 180;
+    st.push({ x: best[0], z: best[1], c: Math.cos(a), sn: Math.sin(a), sw, sh, r: Math.hypot(sw, sh) / 2 });
+  }
+  // bucket the stamps on a grid so each lookup checks only nearby ones
+  const R = Math.max(...st.map((q) => q.r));
+  const nx = Math.max(1, Math.floor(L / R)), nz = Math.max(1, Math.ceil(H / R));
+  const cw = L / nx, ch = H / nz;
+  const cells: St[][] = Array.from({ length: nx * nz }, () => []);
+  for (const q of st) {
+    const i0 = Math.floor((q.x - q.r) / cw), i1 = Math.floor((q.x + q.r) / cw);
+    const j0 = Math.max(0, Math.floor((q.z - q.r) / ch)), j1 = Math.min(nz - 1, Math.floor((q.z + q.r) / ch));
+    const seen = new Set<number>();
+    for (let i = i0; i <= i1; i++) {
+      const ii = ((i % nx) + nx) % nx;
+      if (seen.has(ii)) continue;
+      seen.add(ii);
+      for (let j = j0; j <= j1; j++) cells[j * nx + ii].push(q);
+    }
+  }
+  return (s, z) => {
+    const i = ((Math.floor(s / cw) % nx) + nx) % nx, j = Math.max(0, Math.min(nz - 1, Math.floor(z / ch)));
+    let v = 0;
+    for (const q of cells[j * nx + i]) {
+      const dx = wrap(s - q.x), dz = z - q.z;
+      if (dx * dx + dz * dz > q.r * q.r) continue;
+      const u = (dx * q.c + dz * q.sn) / q.sw + 0.5, t = (-dx * q.sn + dz * q.c) / q.sh + 0.5;
+      if (u <= 0 || u >= 1 || t <= 0 || t >= 1) continue;
+      const e = tile(u, t);
+      if (e > v) v = e;
+    }
+    return v;
+  };
+}
+
+/**
+ * Mesh spacing (mm) for a pattern whose features repeat every `feature` mm. Higher detail
+ * puts more points across each repeat, so shrinking the pattern keeps it sharp.
+ */
+export function meshStep(detail: number, feature: number) {
+  const k = Math.max(0, Math.min(4, Math.round(detail) - 1));
+  const per = [10, 14, 24, 40, 64][k], min = [0.35, 0.3, 0.15, 0.1, 0.07][k];
+  return Math.max(min, Math.min(0.45, feature / per));
 }
 
 type V3 = [number, number, number];
@@ -147,7 +244,18 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const inner0 = mainContour(o.inner ?? offset([main], -o.wall));
   if (!inner0) return null;
 
-  const ring = resample(main, 0.45, 1100);
+  const H = snap(o.height); // Match the rounded ring heights to avoid a duplicate top row.
+  const custom = o.texture === "custom" && o.tile;
+  const textured = o.texture !== "smooth" && o.depth > 0;
+  // the smallest repeat on the wall decides how fine the mesh has to be; a picture tile has
+  // finer features than its own width, so it counts as half as wide
+  const feature = custom ? Math.min(o.period, o.period * o.tile!.aspect) * (o.scatter ? 1 - Math.min(1, o.scatter.sizeMix) * 0.55 : 1) / 2 : o.period;
+  let step = textured ? meshStep(o.detail ?? 2, feature) : 0.45;
+  // keep the wall under ~300k quads (about 600k triangles)
+  const mp = toPts(main);
+  const L0 = mp.reduce((acc, p, i) => acc + Math.hypot(mp[(i + 1) % mp.length][0] - p[0], mp[(i + 1) % mp.length][1] - p[1]), 0);
+  if (textured) step = Math.max(step, Math.sqrt((L0 * H) / 3e5));
+  const ring = resample(main, Math.min(0.45, step), textured ? 8000 : 1100);
   const N = ring.length;
   // arc length + outward normals (ring is CCW, so outward is to the right)
   const s: number[] = [0], nrm: [number, number][] = [];
@@ -158,12 +266,28 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     const tx = q[0] - p[0], ty = q[1] - p[1], l = Math.hypot(tx, ty) || 1;
     nrm.push([ty / l, -tx / l]);
   }
-  const H = snap(o.height); // Match the rounded ring heights to avoid a duplicate top row.
-  const reps = reps0(L, o.period);
-  const custom = o.texture === "custom" && o.tile;
+  const scat = custom && o.scatter ? scatterSampler(L, H, o.period, o.tile!, o.scatter) : null;
+  // A lined-up custom tile sits in a cell that is the tile plus the gap.
+  const gp = custom && !scat && o.grid ? o.grid : { gap: 0, offset: 0, shift: "cols" as const };
+  const gap = Math.max(0, gp.gap), off = Math.max(0, Math.min(1, gp.offset));
+  let reps = reps0(L, custom ? o.period + gap : o.period);
+  // shifted columns need an even count, or the last column clashes with the first at the seam
+  if (custom && off > 0 && gp.shift === "cols" && reps % 2) {
+    const want = L / (o.period + gap);
+    reps = reps - 1 < 2 || Math.abs(reps + 1 - want) < Math.abs(reps - 1 - want) ? reps + 1 : reps - 1;
+  }
+  const cellW = L / reps, tileW = Math.max(0.5, cellW - gap);
   const upReps = custom
-    ? Math.max(1, o.rows && o.rows > 0 ? Math.round(o.rows) : Math.round(H / Math.max(1.2, (L / reps0(L, o.period)) * o.tile!.aspect)))
+    ? Math.max(1, o.rows && o.rows > 0 ? Math.round(o.rows) : Math.round(H / Math.max(1.2, tileW * o.tile!.aspect + gap)))
     : Math.max(1, Math.round(H / Math.max(1.2, o.period * 0.9)));
+  const cellH = H / upReps;
+  const gu = Math.min(0.9, gap / cellW), gv = Math.min(0.9, gap / cellH);
+  const gridAt = (u: number, v: number) => {
+    if (off > 0) { if (gp.shift === "cols") v += (Math.floor(u) & 1) * off; else u += (Math.floor(v) & 1) * off; }
+    const tu = (fr(u) - gu / 2) / (1 - gu), tv = (fr(v) - gv / 2) / (1 - gv);
+    return tu <= 0 || tu >= 1 || tv <= 0 || tv >= 1 ? 0 : o.tile!(tu, tv);
+  };
+  const lined = custom && !scat && (gap > 0 || off > 0);
   const r = Math.max(0, Math.min(o.soft, o.wall * 0.7, H / 4));
   const rb = bottomRadius(o.softBottom ?? o.soft, H, o.wall, o.floor);
   const fadeLen = Math.max(0.9, r + 0.4), fadeB = Math.max(0.9, rb + 0.4);
@@ -171,7 +295,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
   const varies = !!o.bowl || (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
-  const dz = varies ? Math.min(custom ? 0.3 : 0.4, H / 30) : H / 2;
+  const dz = varies ? Math.min(textured ? step : 0.4, H / 30) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = 12;
   for (let k = 1; k <= bevelSteps; k++) {
@@ -193,7 +317,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const outerAt = (i: number, z: number): V3 => {
     const [x, y] = ring[i], [nx, ny] = nrm[i];
     let d = 0;
-    if (o.depth > 0 && o.texture !== "smooth") d += o.depth * texture(o.texture, (s[i] / L) * reps, (z / H) * upReps, o.twist / upReps, o.tile) * fade(z);
+    if (textured) d += o.depth * (scat ? scat(s[i], z) : lined ? gridAt((s[i] / L) * reps, (z / H) * upReps) : texture(o.texture, (s[i] / L) * reps, (z / H) * upReps, o.twist / upReps, o.tile)) * fade(z);
     d -= inset(z);
     if (o.relief) {
       const shift = o.relief(x, y, z, nx, ny);
@@ -211,7 +335,9 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     return [nrm[i][0] * radial, nrm[i][1] * radial, nz];
   };
 
-  const innerRing = resample(inner0, 0.6, 900);
+  // Keep the exact sliding clearance on straight bores. Resampling can
+  // cut across a tight turn or introduce collinear points on the rim.
+  const innerRing = o.inner && !o.bowl?.inner ? toPts(inner0) : resample(inner0, 0.6, 900);
   const rd = Math.min(o.recessDepth ?? 0.6, o.floor - 0.4);
   const recess = rd > .1 && o.recess ? o.recess.slice() : [];
   if (o.tabPocket) recess.push(o.tabPocket.contour);
@@ -243,14 +369,25 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
       }
     const ring2 = (row: V3[]) => row.map((p) => [p[0], p[1]] as [number, number]);
     const fl = Math.max(z0, Math.min(o.floor, z1));
-    // inner wall (faces inward) from floor (or z0) to z1
+    // The cavity starts as a socket pocket and widens to the full
+    // interior at the deck. Either section can cross the colour split.
+    const fill = o.fill;
     const iz0 = bottom === "full" ? fl : z0;
     const innerAt = (z: number): V3[] => innerRing.map(([x, y]) =>
       o.bowl?.inner ? waist(x, y, z) : [snap(x), snap(y), z]);
-    let inside = innerAt(iz0);
-    const floorRing = ring2(inside);
-    const innerLevels = o.bowl?.inner ? levels.filter(z => z > iz0 && z < z1 && z < o.bowl!.height) : [];
-    for (const level of [...innerLevels, z1]) {
+    const low = fill && iz0 < fill.height ? toPts(fill.pocket) : null;
+    const floorRing = low ?? ring2(innerAt(iz0));
+    const start = low && fill ? Math.min(fill.height, z1) : iz0;
+    if (low) {
+      for (let i = 0; i < low.length; i++) {
+        const a = low[i], b = low[(i + 1) % low.length];
+        m.quad([...a, iz0], [...b, iz0], [...b, start], [...a, start], true);
+      }
+      if (start < z1) m.cap(ring2(innerAt(start)), [low.slice().reverse()], start, true);
+    }
+    let inside = low && start === z1 ? low.map(([x, y]): V3 => [x, y, z1]) : innerAt(start);
+    const innerLevels = o.bowl?.inner ? levels.filter(z => z > start && z < z1 && z < o.bowl!.height) : [];
+    for (const level of start < z1 ? [...innerLevels, z1] : []) {
       const next = innerAt(level);
       for (let i = 0; i < inside.length; i++) {
         const j = (i + 1) % inside.length;

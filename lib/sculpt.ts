@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { bounds, circle, extrude, mergeSimple, offset, scale, solid, transform, union, type Paths } from "./geom";
 import type { Part } from "./build";
 import type { Design } from "./types";
-import type { Starter } from "./starters";
+import { collectibleProfile, sculptCollectible } from "./collectibles";
+import { isCollectible, type Starter } from "./starters";
 
 import { contour, pillow, bead, cord, tau, turned, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
@@ -48,6 +49,7 @@ export function starterOutline(id: Starter, size: number, inset: number, options
 // Raised rim, turned bamboo hoops and the curved cup profile. Only the
 // outside moves, leaving the bore straight for the full switch travel.
 export function wallProfile(id: Starter | null, h: number, wall: number, options: Design["sculpt"]) {
+  if (isCollectible(id)) return collectibleProfile(id, h, wall);
   if (id === "mushroom") return (_x: number, _y: number, z: number) => stemRelief(options.stem, z / h);
   if (id === "bun") return (_x: number, _y: number, z: number) =>
     .16 * Math.cos(tau * 2 * z / h) + .45 * Math.exp(-((z - h + 2.3) ** 2));
@@ -66,6 +68,7 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
 }
 
 export function sculpt(id: Starter, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+  if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
   if (id === "paw" || id === "egg" || id === "macaron" || id === "panic" || id === "cat" || id === "mushroom")
     return sculptCharacter(id, lid, top, shellH, d);
   const colors = d.colors;

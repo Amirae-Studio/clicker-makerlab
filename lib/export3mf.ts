@@ -11,7 +11,7 @@ const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributo
 
 interface Group { name: string; parts: Part[]; flip?: boolean }
 
-/** Print groups: every stage becomes its own object, laid flat on the bed. Flat tops print picture face down. Sculpted tops stay upright. */
+/** Print groups: every stage becomes its own object, laid flat on the bed. Sculpted and recessed picture caps print upright. */
 export function printGroups(parts: Part[]): Group[] {
   const by = (s: Part["stage"]) => parts.filter((p) => p.print && p.stage === s);
   const lid = by("lid");
@@ -21,7 +21,7 @@ export function printGroups(parts: Part[]): Group[] {
   const ordered = [...lid.filter(p => p !== crown && p.key !== "lid"), ...lid.filter(p => p === crown || p.key === "lid")];
   return [
     { name: "Shell", parts: by("shell") },
-    { name: "Button top", parts: ordered, flip: !crown },
+    { name: "Button top", parts: [...ordered, ...by("support")], flip: !crown && !lid.some(p => p.upright) },
     { name: "Keycap", parts: by("cap") },
   ].filter((g) => g.parts.length);
 }

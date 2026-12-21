@@ -3,12 +3,16 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import type { Starter } from "@/lib/starters";
+import { COLLECTIBLES, isCollectible, type Starter } from "@/lib/starters";
 import type { Model, Part, Stage } from "@/lib/build";
+import { CherrySwitch } from "./CherrySwitch";
+import { switches, type SwitchName } from "@/lib/clickSound";
+import { loadCherryMx, MX_STROKE, type CherryMx } from "@/lib/cherryMx";
+import { sliceMesh, toShapes } from "@/lib/geom";
 import { pressDepth } from "@/lib/press";
 import { PlayControls, type ActivePress } from "./PlayControls";
 
-export interface ViewOpts { exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
+export interface ViewOpts { isolated: boolean; depth: number; exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
 
 type DragApi = {
   selected: string | null;
@@ -56,7 +60,7 @@ const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "c
 
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void }) {
+function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void }) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
@@ -77,7 +81,7 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: 
       onPointerOut={tid || ci !== null || opens ? () => { document.body.style.cursor = ""; } : undefined}>
       <meshPhysicalMaterial
         key={clip.length} color={p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-        emissive={sel ? "#d6336c" : "#000000"} emissiveIntensity={sel ? 0.18 : 0}
+        emissive={sel ? "#d6336c" : "#66ffad"} emissiveIntensity={sel ? 0.18 : glow ? .72 : 0}
         clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
       />
     </mesh>
@@ -131,9 +135,29 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
   };
 }
 
-function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { press: React.RefObject<ActivePress | null> }) {
-  const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
-  const parts = useMemo(() => model?.parts ?? [], [model]);
+// Offset the cut a fraction of a layer from the axis to avoid coincident
+// vertices on symmetrical shapes. Close the main printed sections so the
+// pocket and shell read as solid walls while leaving the hardware intact.
+const CUT_OFFSET = .0137;
+function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
+  const faces = useMemo(() => parts.flatMap(p => {
+    if (!["lid", "shell", "band", "charm", "socket", "sculpt-crown"].includes(p.key)) return [];
+    const section = sliceMesh(p.geo.clone().rotateX(Math.PI / 2), y, p.key === "sculpt-crown" ? "solid" : "evenOdd");
+    const shapes = toShapes(section);
+    return shapes.length ? [{ key: p.key, shapes, color: p.color }] : [];
+  }), [parts, y]);
+  return faces.map(({ key, shapes, color }) => (
+    <mesh key={key} position-y={y} rotation-x={-Math.PI / 2}>
+      <shapeGeometry args={[shapes]} />
+      <meshStandardMaterial color={color} side={THREE.DoubleSide} roughness={.8} />
+    </mesh>
+  ));
+}
+
+function Scene({ model, starter, glow, opts, hardware, mxName, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { hardware: CherryMx | null; press: React.RefObject<ActivePress | null> }) {
+  const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), CUT_OFFSET)] : []), [opts.slice]);
+  const isolated = opts.isolated && !!hardware;
+  const parts = useMemo(() => isolated ? [] : model?.parts ?? [], [model, isolated]);
   // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
   const lidMin = useMemo(() => {
     let z = Infinity;
@@ -144,7 +168,9 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
   const lidLift = apart && model ? model.dims.shellH * 0.6 + 8 - lidMin : 0;
   // the base floats too, so both pieces hover above the bed with their shadows under them
   const baseLift = apart && model ? model.dims.shellH * 0.6 + 8 : 0;
-  const capLift = opts.exploded && model ? model.dims.shellH * 1.6 + 16 : 0;
+  // Lift the entire switch clear of the rim, including the contacts.
+  const switchLift = apart && model ? baseLift + model.dims.shellH + 6 : 0;
+  const capLift = switchLift ? switchLift + 17 : 0;
   const size = model ? Math.max(model.dims.w * (opts.exploded ? 2.1 : 1), model.dims.d, model.dims.top) : 50;
   const mech = model?.mech ?? [0, 0];
   const root = useRef<THREE.Group>(null);
@@ -169,21 +195,31 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
   const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
   const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "palette" || focus === "project" || focus === "shape");
-  const direction: View["dir"] = starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
+  const direction: View["dir"] = isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
+    : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
     : starter === "macaron" ? [.18, .63, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
-  const frame = (p: Part) => showStarter || !!view?.frame(p.key, p.stage);
+  const frame = (p: Part) => !!apart || showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
   const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
   const moving = useRef<THREE.Group>(null);
-  const travel = model ? THREE.MathUtils.clamp(model.dims.travel, 0, 4) : 0;
+  const sections = useMemo(() => ({
+    base: parts.filter(p => p.stage === "shell"),
+    // A removable bed pad is only present before assembly.
+    lid: parts.filter(p => p.stage === "lid" || (!!apart && p.stage === "support")),
+  }), [parts, apart]);
+  const inspect = isolated || (opts.slice && !apart);
+  const cameraDir: View["dir"] = isolated ? [.72, .86, 1] : inspect ? [.21, .29, 1]
+    : apart ? [.22, .8, 1] : showStarter ? direction : view?.dir ?? OVERVIEW;
+  const travel = model ? THREE.MathUtils.clamp(model.dims.travel, 0, MX_STROKE) : 0;
   useFrame(() => {
-    if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : 0;
+    if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : -Math.min(opts.depth, travel);
   });
   return (
     <>
       <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
-      <CameraRig root={root} size={size} dir={showStarter ? direction : view?.dir ?? OVERVIEW} focusKey={`${showStarter}|${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} framing={play || showStarter ? "play" : view ? "tool" : "overview"} />
+      <CameraRig root={root} size={size} dir={cameraDir} focusKey={`${showStarter}|${viewKey}|${opts.exploded}|${opts.slice}|${isolated}|${animKey}`}
+        inset={inset} intro={intro} framing={isolated ? "switch" : inspect || apart ? "overview" : play || showStarter ? "play" : view ? "tool" : "overview"} />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
@@ -191,18 +227,31 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
       <directionalLight position={[40, -120, 60]} intensity={0.9} />
 
       {/* print bed: a removable textured sheet on a heatbed */}
-      <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); }}>
+      {!isolated && <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); }}>
         <BuildPlate w={opts.bed.w} d={opts.bed.d} color={opts.plate} />
         <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.45} far={60} />
-      </group>
+      </group>}
 
       {/* model: built Z-up in mm, so tip it onto the Y-up scene */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group ref={root} position={[-mech[0], -mech[1], 0]}>
-          <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => mesh(p))}</Lift>
+          <Lift to={baseLift} x={apart} intro={intro}>
+            {sections.base.map(mesh)}
+            {opts.slice && <SectionFaces parts={sections.base} y={mech[1] - CUT_OFFSET} />}
+          </Lift>
+          {hardware && model && (
+            <Lift to={switchLift} x={apart} intro={intro} fly={flyBase * .6} delay={.15}>
+              <CherrySwitch model={model} geometry={hardware} color={switches[mxName].color} moving={moving}
+                frame={isolated || !!apart || viewKey === "inside" || !view || showStarter}
+                onOpen={open && focus !== "switch" ? () => open("switch") : undefined} />
+            </Lift>
+          )}
           <group ref={moving}>
             <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
-            <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+            <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>
+              {opts.slice && <SectionFaces parts={sections.lid} y={mech[1] - CUT_OFFSET} />}
+              {sections.lid.map((p) => <PartMesh key={p.key} glow={glow && ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(p.key)} p={p} clip={clip} frame={frame(p)} onOpen={open} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}
+            </Lift>
           </group>
         </group>
       </group>
@@ -213,7 +262,10 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
 }
 
 interface Props {
+  mxName: SwitchName;
+  onMxName: (name: SwitchName) => void;
   starter?: Starter | null;
+  glow?: boolean;
   model: Model | null; opts: ViewOpts; selected: string | null; onSelect: (id: string | null) => void; onMoveText: (id: string, dx: number, dy: number) => void;
   picked?: Picked; onPick?: (hit: PickHit | null) => void;
   /** a change of this key plays the assemble animation when the next model arrives */
@@ -258,7 +310,7 @@ function Lift({ to, x = 0, gref, children, intro, fly = 0, delay = 0 }: { to: nu
  * Grabbing the view to orbit hands control straight back to the user.
  */
 type Controls = THREE.EventDispatcher<{ start: object }> & { target: THREE.Vector3 };
-function CameraRig({ root, size, dir, focusKey, inset, intro, framing }: { root: React.RefObject<THREE.Group | null>; size: number; dir: [number, number, number]; focusKey: string; inset: number; intro: React.RefObject<number>; framing: "play" | "tool" | "overview" }) {
+function CameraRig({ root, size, dir, focusKey, inset, intro, framing }: { root: React.RefObject<THREE.Group | null>; size: number; dir: [number, number, number]; focusKey: string; inset: number; intro: React.RefObject<number>; framing: "play" | "tool" | "overview" | "switch" }) {
   const controls = useThree((s) => s.controls) as unknown as Controls | null;
   const fly = useRef({ on: true, t: 0 });
   const fitted = useRef(0);
@@ -298,7 +350,7 @@ function CameraRig({ root, size, dir, focusKey, inset, intro, framing }: { root:
     // fit the sphere in the narrower of the two view angles (the panel takes width away)
     const aspect = Math.max(0.3, (view.width - inset) / Math.max(1, view.height));
     const fov = Math.min(2 * Math.atan(half), 2 * Math.atan(half * aspect));
-    const r = Math.max(sphere.radius, framing === "overview" ? 22 : 20);
+    const r = Math.max(sphere.radius, framing === "switch" ? 0 : framing === "overview" ? 22 : 20);
     const padding = framing === "play" ? 1.24 : framing === "tool" ? 1.85 : 1.02;
     const dist = (r / Math.sin(fov / 2)) * padding;
     pos.copy(tmp.dir.set(...dir).normalize()).multiplyScalar(dist).add(sphere.center);
@@ -414,17 +466,25 @@ export default function Viewport3D(props: Props) {
   const has = props.model?.parts.some((p) => p.key.startsWith("txt-"));
   const { play = false, onPlayEnd } = props;
   const press = useRef<ActivePress | null>(null);
+  const [hardware, setHardware] = useState<CherryMx | null>(null);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    let active = true;
+    loadCherryMx().then(g => { if (active) setHardware(g); }, () => { if (active) setMissing(true); });
+    return () => { active = false; };
+  }, []);
   return (
     <div className="relative h-full w-full">
       <Canvas shadows dpr={[1, 2]} camera={{ fov: 32, near: 1, far: 4000, position: [60, 70, 110] }} gl={{ localClippingEnabled: true, antialias: true, preserveDrawingBuffer: true }}>
-        <Scene {...props} press={press} />
+        <Scene {...props} press={press} hardware={hardware} />
       </Canvas>
-      {has && !play && (
+      {missing && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">Cherry MX preview unavailable. Reload to retry.</p>}
+      {has && !play && !props.opts.isolated && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel/90 px-3 py-1.5 text-[11px] font-medium text-ink-2 shadow-soft backdrop-blur">
           Drag text on the button to move it · drag elsewhere to orbit
         </div>
       )}
-      {play && <PlayControls pressRef={press} onExit={onPlayEnd} />}
+      {play && <PlayControls pressRef={press} initialName={props.mxName} onName={props.onMxName} onExit={onPlayEnd} />}
     </div>
   );
 }
