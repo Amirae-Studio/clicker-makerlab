@@ -579,3 +579,76 @@ test("artwork artScale updates design.shape.artScale without altering Depth Mode
   assert.equal(patched.design.elementOverrides?.lid, undefined);
   assert.equal(patched.design.elementOverrides?.socket, undefined);
 });
+
+test("switch mechanical and fit verification across stem/dome modes and 30/42/70 mm sizes", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (file) => new Response(readFileSync("public" + file));
+  const models = await loadModels().finally(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const span = (part) => [
+    part.bounds.max[0] - part.bounds.min[0],
+    part.bounds.max[1] - part.bounds.min[1],
+    part.bounds.max[2] - part.bounds.min[2],
+  ];
+
+  for (const kind of ["stem", "dome"]) {
+    let baselineSocketSpan = null;
+    for (const size of [30, 42, 70]) {
+      const design = {
+        ...structuredClone(DEFAULT_DESIGN),
+        shape: { ...DEFAULT_DESIGN.shape, id: "round", size },
+        mech: { ...DEFAULT_DESIGN.mech, kind },
+        fit: { ...DEFAULT_DESIGN.fit, fuse: kind === "dome" ? false : DEFAULT_DESIGN.fit.fuse },
+      };
+      const built = buildModel({
+        design,
+        art: null,
+        artGeo: null,
+        fonts: new Map(),
+        models,
+        lockedOutline: null,
+        tile: null,
+      });
+
+      if (size >= 42) {
+        assert.deepEqual(built.warnings, [], `${kind} ${size}mm should have zero warnings`);
+      }
+
+      const socket = built.parts.find((p) => p.key === "socket");
+      const lid = built.parts.find((p) => p.key === "lid");
+      assert.ok(socket && socket.geo.attributes.position.count > 0, `${kind} ${size}mm socket missing`);
+      assert.ok(lid && lid.geo.attributes.position.count > 0, `${kind} ${size}mm lid missing`);
+      assert.ok(socket.geo.attributes.position.array.every(Number.isFinite));
+      assert.ok(lid.geo.attributes.position.array.every(Number.isFinite));
+
+      const sSpan = span(socket);
+      assert.ok(sSpan.every((v) => v > 0), `${kind} ${size}mm socket must have positive dimensions`);
+      if (!baselineSocketSpan) {
+        baselineSocketSpan = sSpan;
+      } else {
+        for (let axis = 0; axis < 3; axis++) {
+          assert.ok(
+            Math.abs(sSpan[axis] - baselineSocketSpan[axis]) < 1e-4,
+            `${kind} ${size}mm socket axis ${axis} must stay constant`,
+          );
+        }
+      }
+
+      if (kind === "dome") {
+        const cap = built.parts.find((p) => p.key === "cap");
+        assert.ok(cap && cap.geo.attributes.position.count > 0, `dome ${size}mm cap missing`);
+        assert.ok(cap.geo.attributes.position.array.every(Number.isFinite));
+        assert.ok(span(cap).every((v) => v > 0));
+      }
+
+      assert.ok(built.dims.travel >= 4, `${kind} ${size}mm travel should be >= 4mm`);
+      assert.ok(built.dims.lidZ > built.dims.shellH, `${kind} ${size}mm lidZ must clear shellH`);
+      assert.ok(
+        Math.abs((built.dims.lidZ - built.dims.shellH) - built.dims.travel) < 1e-3,
+        `${kind} ${size}mm lidZ - shellH should match travel`,
+      );
+    }
+  }
+});
