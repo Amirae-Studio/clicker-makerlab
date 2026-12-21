@@ -53,13 +53,13 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
         return;
       }
       r.missing.forEach((f) => missing.current(f));
-      const baseDesign = inp?.design ?? design;
-      const baseArt = inp ? inp.art : art;
+      const baseInp = inp ?? lastRequested.current;
       const parts: Part[] = r.model.parts.map((p) => {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.BufferAttribute(p.pos, 3));
         if (p.nrm) geo.setAttribute("normal", new THREE.BufferAttribute(p.nrm, 3)); else geo.computeVertexNormals();
-        return enrichPart({ key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, geo }, baseDesign, baseArt);
+        const part: Part = { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, geo };
+        return baseInp ? enrichPart(part, baseInp.design, baseInp.art) : part;
       });
       const m: Model = { ...r.model, parts };
       const prev = old.current;
@@ -68,7 +68,11 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
       // free the GPU buffers of the model we just replaced
       if (prev) setTimeout(() => prev.parts.forEach((p) => p.geo.dispose()), 800);
     };
-    return () => { w.terminate(); worker.current = null; };
+    return () => {
+      w.terminate();
+      worker.current = null;
+      lastRequested.current = null;
+    };
   }, []);
 
   useEffect(() => {
