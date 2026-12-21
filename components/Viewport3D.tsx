@@ -150,7 +150,7 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
   const metalness = mat?.metalness ?? (p.key === "sw-pins" ? 0.8 : 0);
   const clearcoat = mat?.clearcoat ?? (p.key === "sculpt-face" ? 0.55 : p.stage === "switch" ? 0.3 : 0.15);
   const opacity = mat?.opacity ?? 1;
-  const effectiveOpacity = isSelectedElement ? Math.min(opacity, 0.85) : opacity;
+  const effectiveOpacity = isSelectedElement ? Math.min(opacity, 0.48) : opacity;
 
   const meshEl = (
     <mesh geometry={p.geo} visible={!override?.hide} castShadow receiveShadow userData={{ frame }}
@@ -190,11 +190,12 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
         clearcoatRoughness={p.key === "sculpt-face" ? 0.3 : 0.6}
         opacity={effectiveOpacity}
         transparent={effectiveOpacity < 1}
+        depthWrite={!isSelectedElement && effectiveOpacity >= 1}
         side={THREE.DoubleSide}
         clippingPlanes={clip}
         clipShadows
       />
-      {isSelectedElement && <Edges threshold={15} color="#3b82f6" />}
+      {isSelectedElement && <Edges threshold={25} color="#3b82f6" lineWidth={1.2} />}
     </mesh>
   );
 
