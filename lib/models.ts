@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { prepareRecess } from "./recessedLid";
 
 /** The supplied clicker mechanism parts (public/models). */
 export interface MechModels {
   socket: THREE.BufferGeometry;   // clicker-base: 24×24×18 MX switch socket
   dome: THREE.BufferGeometry;     // clicker-top: 18×18×10 cup keycap with cross hole
   slimSocket: THREE.BufferGeometry; // clicker-base2: switch-shaped hole, cut out of the stem-set socket
+  recess: THREE.BufferGeometry; // clicker-top3: recessed cross and housing pocket
   stem: THREE.BufferGeometry;     // clicker-top2: 6 mm cross-stem plug
 }
 
@@ -13,6 +15,7 @@ const FILES: Record<keyof MechModels, string> = {
   socket: "/models/clicker-base.stl",
   dome: "/models/clicker-top.stl",
   slimSocket: "/models/clicker-base2.stl",
+  recess: "/models/clicker-top3.stl",
   stem: "/models/clicker-top2.stl",
 };
 
@@ -24,11 +27,13 @@ export function loadModels(): Promise<MechModels> {
     const loader = new STLLoader();
     const out = {} as MechModels;
     await Promise.all((Object.keys(FILES) as (keyof MechModels)[]).map(async (k) => {
-      const buf = await fetch(FILES[k]).then((r) => r.arrayBuffer());
-      const g = loader.parse(buf);
+      const response = await fetch(FILES[k]);
+      if (!response.ok) throw new Error(`Could not load ${FILES[k]}`);
+      const g = loader.parse(await response.arrayBuffer());
       g.computeBoundingBox();
       const b = g.boundingBox!;
       g.translate(-(b.min.x + b.max.x) / 2, -(b.min.y + b.max.y) / 2, -b.min.z);
+      if (k === "recess") prepareRecess(g);
       g.deleteAttribute("normal");
       g.computeVertexNormals();
       out[k] = g;

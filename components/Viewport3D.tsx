@@ -3,6 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import type { Starter } from "@/lib/starters";
 import type { Model, Part, Stage } from "@/lib/build";
 import { pressDepth } from "@/lib/press";
 import { PlayControls, type ActivePress } from "./PlayControls";
@@ -61,7 +62,8 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: 
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
-  const opens = !tid && ci === null && onOpen ? OPENS[p.key] : undefined;
+  const tool = p.key.startsWith("sculpt-") ? "colors" : OPENS[p.key];
+  const opens = !tid && ci === null && onOpen ? tool : undefined;
   return (
     <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
       position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
@@ -74,9 +76,9 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: 
         : opens ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
       onPointerOut={tid || ci !== null || opens ? () => { document.body.style.cursor = ""; } : undefined}>
       <meshPhysicalMaterial
-        key={clip.length} color={p.color} roughness={p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
+        key={clip.length} color={p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
         emissive={sel ? "#d6336c" : "#000000"} emissiveIntensity={sel ? 0.18 : 0}
-        clearcoat={p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={0.6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
+        clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
       />
     </mesh>
   );
@@ -129,7 +131,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
   };
 }
 
-function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { press: React.RefObject<ActivePress | null> }) {
+function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { press: React.RefObject<ActivePress | null> }) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
   const parts = useMemo(() => model?.parts ?? [], [model]);
   // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
@@ -161,24 +163,27 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
   useFrame((_, dt) => { if (intro.current < 1) intro.current = Math.min(1, intro.current + dt / 1.4); });
   const flyBase = (model?.dims.top ?? 40) + 30;
   // the open tool's camera view; tools without a part of their own (Palette, Project, panel closed) keep the last one
-  const toolView = focus ? FOCUS[focus] : undefined;
+  const toolView = starter && focus === "text" ? "under" : focus ? FOCUS[focus] : undefined;
   const [held, setHeld] = useState<ViewId | null>(toolView ?? null);
   if (toolView && toolView !== held) setHeld(toolView);
   const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
-  const frame = (p: Part) => !!view?.frame(p.key, p.stage);
+  const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "palette" || focus === "project" || focus === "shape");
+  const direction: View["dir"] = starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
+    : starter === "macaron" ? [.18, .63, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
+  const frame = (p: Part) => showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
   const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
   const moving = useRef<THREE.Group>(null);
-  const travel = model ? THREE.MathUtils.clamp(model.dims.lidZ - model.dims.shellH, 0, 4) : 0;
+  const travel = model ? THREE.MathUtils.clamp(model.dims.travel, 0, 4) : 0;
   useFrame(() => {
     if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : 0;
   });
   return (
     <>
       <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
-      <CameraRig root={root} size={size} dir={view?.dir ?? OVERVIEW} focusKey={`${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} framing={play ? "play" : view ? "tool" : "overview"} />
+      <CameraRig root={root} size={size} dir={showStarter ? direction : view?.dir ?? OVERVIEW} focusKey={`${showStarter}|${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} framing={play || showStarter ? "play" : view ? "tool" : "overview"} />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
@@ -208,6 +213,7 @@ function Scene({ model, opts, selected, onSelect, onMoveText, picked, onPick, an
 }
 
 interface Props {
+  starter?: Starter | null;
   model: Model | null; opts: ViewOpts; selected: string | null; onSelect: (id: string | null) => void; onMoveText: (id: string, dx: number, dy: number) => void;
   picked?: Picked; onPick?: (hit: PickHit | null) => void;
   /** a change of this key plays the assemble animation when the next model arrives */

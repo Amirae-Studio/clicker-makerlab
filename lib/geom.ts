@@ -134,8 +134,9 @@ export function bounds(a: Paths): Box | null {
   return { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
 }
 
-export const fromPoints = (polys: [number, number][][]): Paths =>
-  union(polys.filter((p) => p.length >= 3).map((p) => p.map(([x, y]) => ({ X: Math.round(x * SC), Y: Math.round(y * SC) }))));
+const pointPaths = (polys: [number, number][][]): Paths =>
+  polys.filter((p) => p.length >= 3).map((p) => p.map(([x, y]) => ({ X: Math.round(x * SC), Y: Math.round(y * SC) })));
+export const fromPoints = (polys: [number, number][][]): Paths => union(pointPaths(polys));
 
 export const toPts = (p: Pt[]): [number, number][] => p.map((q) => [q.X / SC, q.Y / SC]);
 
@@ -518,5 +519,7 @@ export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
     }
     if (poly.length > 2) polys.push(poly);
   }
-  return evenOdd(fromPoints(polys));
+  // The walk above has arbitrary winding. A non-zero union before the
+  // parity fill would erase nested holes such as the top3 cross.
+  return evenOdd(pointPaths(polys));
 }

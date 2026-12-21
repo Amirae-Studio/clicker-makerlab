@@ -1,3 +1,4 @@
+import { DEFAULT_SCULPT, type SculptOptions, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
 
@@ -63,6 +64,8 @@ export type Mechanism = "dome" | "stem";
 export type ReliefStyle = "flat" | "steps" | "pop" | "inlay";
 
 export interface Design {
+  starter: Starter | null;
+  sculpt: SculptOptions;
   shape: {
     id: ShapeId; size: number; lock: boolean; border: number; smooth: number;
     sides: number; points: number; pinch: number; round: number; stretch: number; seed: number;
@@ -77,7 +80,7 @@ export interface Design {
     /** custom pattern tile (data URL) used when texture = "custom" */
     custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number };
   };
-  colors: { shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string };
+  colors: { shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string; detail: string; accent: string; cream: string; trim: string };
   relief: { style: ReliefStyle; height: number; step: number; lid: number; bevel: number; inset: number;
     /** the picture's main colour becomes the button top itself (hug shapes only) */
     base: boolean };
@@ -91,13 +94,14 @@ export interface Design {
 export const uid = () => Math.random().toString(36).slice(2, 9);
 
 export const DEFAULT_DESIGN: Design = {
+  starter: null, sculpt: DEFAULT_SCULPT,
   shape: { id: "traced", size: 42, lock: false, border: 1.2, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
   texts: [],
   shell: {
     texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, band: false, bandHeight: 3, skirt: false,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
   },
-  colors: { shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto" },
+  colors: { shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto", detail: "#302132", accent: "#ff8093", cream: "#fffaf1", trim: "#bd5a25" },
   relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0, base: true },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
@@ -123,7 +127,7 @@ export const SWATCHES = [
 
 /** Load a saved design, filling any settings it predates. */
 export function migrateDesign(j: Partial<Design> | undefined): Design {
-  const d = { ...DEFAULT_DESIGN } as Design;
+  const d = { ...DEFAULT_DESIGN, sculpt: { ...DEFAULT_SCULPT } } as Design;
   if (!j) return d;
   for (const k of Object.keys(DEFAULT_DESIGN) as (keyof Design)[]) {
     const v = (j as Record<string, unknown>)[k];
@@ -131,6 +135,9 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
     const base = DEFAULT_DESIGN[k];
     (d as unknown as Record<string, unknown>)[k] = base && typeof base === "object" && !Array.isArray(base) ? { ...base, ...(v as object) } : v;
   }
+  if (d.starter && !STARTER_IDS.includes(d.starter)) d.starter = null;
+  d.sculpt.spots = Math.round(Math.max(0, Math.min(20, d.sculpt.spots)));
+  d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(24, d.sculpt.sprinkles)));
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
   return d;
 }
@@ -141,3 +148,32 @@ export const FIT_PRESETS: Record<"snug" | "standard" | "loose", { label: string;
   standard: { label: "Standard", hint: "Works for most printers", v: { skirtGap: 0.5, sockScale: 1, capScale: 1, seat: 0.4 } },
   loose: { label: "Loose", hint: "Parts came out too tight", v: { skirtGap: 0.8, sockScale: 1.015, capScale: 1.015, seat: 0.5 } },
 };
+
+// A sculpted lid runs inside the rim for its whole stroke.
+export const STARTER_GAP = .4;
+
+export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
+  const { size, shell, lid } = STARTERS[id];
+  const d = DEFAULT_DESIGN;
+  const wall = id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : 2.2;
+  const loop = !["latte", "panic", "mushroom", "cat"].includes(id);
+  return {
+    ...d, starter: id, bed: current.bed,
+    sculpt: { ...DEFAULT_SCULPT, label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "" },
+    shape: { ...d.shape, size },
+    colors: {
+      ...d.colors, plate: current.colors.plate, shell, lid, charm: shell,
+      ...(id === "panic" && { accent: "#ffbf22", detail: "#1c1d24" }),
+      ...(id === "egg" && { trim: "#383849" }),
+      ...(id === "paw" && { accent: lid }),
+      ...(id === "macaron" && { cream: "#fff4da", accent: "#dc466c", trim: "#8040ad" }),
+      ...(id === "mushroom" && { cream: "#fff9dc", trim: "#ffc338" }),
+      ...(id === "tree" && { detail: "#ffcb36", accent: "#f64247" }),
+    },
+    shell: { ...d.shell, wall, soft: id === "latte" ? 2.3 : 1.35,
+      softBottom: id === "latte" || id === "macaron" ? 3 : id === "egg" || id === "paw" ? 4 : 1.6 },
+    charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "macaron" ? 165 : 90,
+      ring: 4.4, lift: id === "macaron" ? .77 : 1 },
+    fit: { ...d.fit, guide: false, skirtGap: STARTER_GAP },
+  };
+}

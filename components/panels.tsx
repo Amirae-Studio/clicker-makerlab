@@ -1,15 +1,17 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
 import { Plus, Trash2, Copy, Wand2, Info, Lock, Shuffle, Upload, ImageIcon, Type as TypeIcon, ChevronDown, Sparkles, Check } from "lucide-react";
+import { STARTERS } from "@/lib/starters";
 import { ALL_SHAPES, MAIN_SHAPES, shapeIconD, type ShapeId } from "@/lib/shapes";
 import { TEXTURES, texture, type Texture } from "@/lib/shell";
 import { toSvgD } from "@/lib/geom";
 import { ALL_FONTS } from "@/lib/fonts";
 import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
-import { uid, DEFAULT_DESIGN as D0, FIT_PRESETS } from "@/lib/types";
+import { uid, DEFAULT_DESIGN as D0, FIT_PRESETS, STARTER_GAP } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
 import { Section, Slider, Toggle, Segmented, Tile, ColorPick, Btn, Note, Label, cx } from "./ui";
+import { StarterControls, starterColours } from "./StarterControls";
 import FontPicker from "./FontPicker";
 
 export type SetD = (f: (d: Design) => Design) => void;
@@ -17,6 +19,34 @@ export interface PanelProps { d: Design; set: SetD; model: Model | null; art: Ar
 
 function useUpd<K extends keyof Design>(set: SetD, k: K) {
   return (patch: Partial<Design[K]>) => set((d) => ({ ...d, [k]: { ...(d[k] as object), ...patch } }));
+}
+
+export function StarterPanel({ d, set, model }: PanelProps) {
+  const shape = useUpd(set, "shape");
+  const colors = useUpd(set, "colors");
+  const id = d.starter;
+  if (!id) return null;
+  const details: Partial<Record<keyof Design["colors"], string>> =
+    id === "tree" ? { detail: "Star and gold baubles", accent: "Ribbon and red baubles", cream: "Snow and candy cane" }
+    : id === "latte" ? { cream: "Milk foam" }
+    : id === "bunny" ? { detail: "Face", accent: "Cheeks and inner ears" }
+    : { detail: "Face", accent: "Cheeks", cream: "Eye highlights" };
+  const palette = starterColours[id] ?? { shell: "Shell", lid: "Top", ...details };
+  const keys = Object.keys(palette) as (keyof Design["colors"])[];
+  return (
+    <>
+      <Section title={STARTERS[id].name}>
+        <Slider label={starterColours[id] ? "Core diameter" : "Size"} unit="mm" min={28} max={90} step={0.5} def={STARTERS[id].size} value={d.shape.size} onChange={size => shape({ size })} />
+        {model && model.grown > 1.001 && <Note>Enlarged to {(model.grown * d.shape.size).toFixed(1)} mm to fit the switch.</Note>}
+        <StarterControls d={d} set={set} />
+        <p className="text-xs text-ink-2">Use Play to press the button or Explode to see its parts.</p>
+      </Section>
+      <Section title="Colours">
+        {keys.map(key => <ColorPick key={key} label={palette[key]} value={d.colors[key]} onChange={v => colors({ [key]: v })} />)}
+        {d.charm.on && <ColorPick label="Keychain loop" value={d.colors.charm} onChange={charm => colors({ charm })} />}
+      </Section>
+    </>
+  );
 }
 
 /* ---------------- Silhouette ---------------- */
@@ -31,6 +61,7 @@ function ShapeIcon({ id, d }: { id: ShapeId; d: Design }) {
 export function SilhouettePanel({ d, set, art, model }: PanelProps) {
   const up = useUpd(set, "shape");
   const [more, setMore] = useState(false);
+  if (d.starter) return <StarterPanel d={d} set={set} art={art} model={model} />;
   const s = d.shape, id = s.id;
   const list = more ? ALL_SHAPES.map((x) => x.id) : MAIN_SHAPES;
   return (
@@ -124,7 +155,7 @@ export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
 export function newText(d: Design, i: number): TextItem {
   return {
     id: uid(), text: i === 0 ? "Hello" : "Text", font: "Fredoka", color: "#ffffff", size: Math.round(d.shape.size * 0.14),
-    x: 0, y: -d.shape.size * 0.25 + i * 4, rot: 0, height: 1.6, spacing: 0.2, halo: 0.8, haloColor: "#18171c", surface: "lid", curve: 0,
+    x: 0, y: -d.shape.size * 0.25 + i * 4, rot: 0, height: 1.6, spacing: 0.2, halo: 0.8, haloColor: "#18171c", surface: d.starter ? "underside" : "lid", curve: 0,
   };
 }
 
@@ -136,6 +167,7 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
   return (
     <>
       <Section title="Lettering" hint="Add as many lines as you like. Drag them right on the button — in Flat or 3D view." action={<Btn variant="primary" onClick={add}><Plus className="size-4" />Add</Btn>}>
+        {d.starter && <Note>Lettering is engraved on the flat underside of this clicker.</Note>}
         {texts.length === 0 && (
           <button type="button" onClick={add} className="w-full rounded-2xl border-2 border-dashed border-line-2 p-6 text-center text-sm text-muted hover:border-accent hover:text-ink">
             <span className="font-display text-2xl text-ink">Aa</span><br />Add your first words
@@ -159,14 +191,14 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
           <textarea value={cur.text} onChange={(e) => upT(cur.id, { text: e.target.value })} rows={2}
             className="w-full resize-none rounded-xl border border-line bg-panel px-3 py-2 text-base outline-none focus:ring-2 focus:ring-accent/40" style={{ fontFamily: `"${cur.font}"` }} />
           <FontPicker value={cur.font} onChange={(f) => upT(cur.id, { font: f })} />
-          <Segmented value={cur.surface} onChange={(v) => upT(cur.id, { surface: v })} options={[{ id: "lid", label: "On the button" }, { id: "underside", label: "Engraved below" }]} />
-          <div className="grid grid-cols-2 gap-2">
+          {!d.starter && <Segmented value={cur.surface} onChange={(v) => upT(cur.id, { surface: v })} options={[{ id: "lid", label: "On the button" }, { id: "underside", label: "Engraved below" }]} />}
+          {!d.starter && <div className="grid grid-cols-2 gap-2">
             <ColorPick label="Letters" value={cur.color} onChange={(c) => upT(cur.id, { color: c })} />
             <ColorPick label="Outline" value={cur.haloColor} onChange={(c) => upT(cur.id, { haloColor: c })} />
-          </div>
+          </div>}
           <Slider label="Letter size" unit="mm" min={2} max={30} step={0.1} value={cur.size} onChange={(v) => upT(cur.id, { size: v })} />
-          <Slider label="Outline width" unit="mm" min={0} max={3} step={0.1} value={cur.halo} onChange={(v) => upT(cur.id, { halo: v })} />
-          <Slider label="Raise" unit="mm" min={0.4} max={4} step={0.1} value={cur.height} onChange={(v) => upT(cur.id, { height: v })} />
+          {!d.starter && <Slider label="Outline width" unit="mm" min={0} max={3} step={0.1} value={cur.halo} onChange={(v) => upT(cur.id, { halo: v })} />}
+          {!d.starter && <Slider label="Raise" unit="mm" min={0.4} max={4} step={0.1} value={cur.height} onChange={(v) => upT(cur.id, { height: v })} />}
           <Slider label="Letter spacing" unit="mm" min={-1} max={4} step={0.05} value={cur.spacing} onChange={(v) => upT(cur.id, { spacing: v })} />
           <Slider label="Arc bend" unit="°" min={-180} max={180} value={cur.curve} onChange={(v) => upT(cur.id, { curve: v })} />
           <Slider label="Rotate" unit="°" min={-180} max={180} value={cur.rot} onChange={(v) => upT(cur.id, { rot: v })} />
@@ -289,7 +321,7 @@ export function ShellPanel({ d, set, art }: PanelProps) {
       <Section title="Build">
         <Slider label="Wall thickness" unit="mm" min={1.2} max={5} step={0.1} def={D0.shell.wall} value={s.wall} onChange={(v) => up({ wall: v })} tip="Thicker walls are stronger; thinner walls leave more room for the switch." />
         <Slider label="Taller clicker" unit="mm" min={0} max={20} step={0.5} def={0} value={s.extra} onChange={(v) => up({ extra: v })}
-          tip={<><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
+          tip={d.starter && d.mech.kind === "stem" ? "Adds height above the recessed stem and raises the shell rim to match." : <><Sketch kind="riser" />Adds a riser under the button so the whole clicker stands taller. The click feels the same.</>} />
         <Slider label="Top edge rounding" unit="mm" min={0} max={2.5} step={0.1} def={D0.shell.soft} value={s.soft} onChange={(v) => up({ soft: v })}
           tip="Rounds the shell's top rim. It can't round more than about two thirds of the wall, so thicken the wall for a rounder rim." />
         <Slider label="Bottom edge rounding" unit="mm" min={0} max={6} step={0.1} def={D0.shell.softBottom} value={s.softBottom} onChange={(v) => up({ softBottom: v })}
@@ -297,8 +329,8 @@ export function ShellPanel({ d, set, art }: PanelProps) {
         <Toggle label="Accent band" checked={s.band} onChange={(v) => up({ band: v })}
           tip={<><Sketch kind="band" />A ring of a <b>second colour</b> at the top of the shell, like a stripe. Pick its colour below or in Palette. Needs a multi-colour printer (or a filament swap).</>} />
         {s.band && <Slider label="Band height" unit="mm" min={1} max={8} step={0.2} def={3} value={s.bandHeight} onChange={(v) => up({ bandHeight: v })} />}
-        <Toggle label="Cover skirt" checked={s.skirt} onChange={(v) => up({ skirt: v })}
-          tip={<><Sketch kind="skirt" />The button gets a <b>lip that hangs down over the shell</b>, so you don&apos;t see the gap (and the switch) between the button and the shell. The button becomes a little wider than the shell.</>} />
+        {!d.starter && <Toggle label="Cover skirt" checked={s.skirt} onChange={(v) => up({ skirt: v })}
+          tip={<><Sketch kind="skirt" />The button gets a <b>lip that hangs down over the shell</b>, so you don&apos;t see the gap (and the switch) between the button and the shell. The button becomes a little wider than the shell.</>} />}
       </Section>
       <Section title="Colours">
         <ColorPick label="Shell" value={d.colors.shell} onChange={(v) => set((dd) => ({ ...dd, colors: { ...dd.colors, shell: v } }))} />
@@ -343,7 +375,7 @@ export function PalettePanel({ d, set }: PanelProps) {
           <div className="flex-1"><ColorPick label="Print bed (preview)" value={c.plate === "auto" ? "#2b2e34" : c.plate} onChange={(v) => up({ plate: v })} /></div>
           <Btn variant={c.plate === "auto" ? "primary" : "outline"} onClick={() => up({ plate: "auto" })} title="Match light / dark mode">Auto</Btn>
         </div>
-        <p className="text-xs text-muted">Picture colours are edited in the Colours tab.</p>
+        <p className="text-xs text-muted">Edit individual details in the Colours tab.</p>
       </Section>
     </>
   );
@@ -380,11 +412,14 @@ function DepthSection({ d, set }: { d: Design; set: SetD }) {
 export function SwitchPanel({ d, set, model }: PanelProps) {
   const up = useUpd(set, "mech");
   const m = d.mech;
+  const stem = d.starter
+    ? ["stem", "Inset stem · top3", "The MX cross sits flush inside a rounded pocket in the top.", "16.47 × 16.47 × 4.37 mm"] as const
+    : ["stem", "Stem plug · top2", "Your clicker-top2 plug, joined under the button top", "6×6×4 mm"] as const;
   return (
     <>
-      <Section title="Click mechanism" hint="Uses an MX-style keyboard switch. Socket: clicker-base for the dome cap; for the stem plug, a block with your clicker-base2 shape cut out as the switch hole.">
+      <Section title="Click mechanism" hint="Both options use an MX-style switch. The stem uses clicker-base2 and the dome uses clicker-base.">
         <div className="grid grid-cols-2 gap-2">
-          {([["stem", "Stem plug · top2", "Your clicker-top2 plug, joined under the button top", "6×6×4 mm"], ["dome", "Dome cap · top", "Your clicker-top keycap cup — taller, wobble-free", "18×18×10 mm"]] as const).map(([id, name, hint, sz]) => (
+          {([stem, ["dome", "Dome cap · top", "Your clicker-top keycap cup — taller, wobble-free", "18×18×10 mm"]] as const).map(([id, name, hint, sz]) => (
             <button key={id} type="button" onClick={() => up({ kind: id })} className={cx("rounded-2xl border-2 p-3 text-left transition", m.kind === id ? "border-accent bg-accent-soft" : "border-transparent bg-sunk hover:border-line-2")}>
               <div className="text-sm font-bold">{name}</div>
               <div className="mt-0.5 text-[11px] text-muted">{hint}</div>
@@ -418,7 +453,9 @@ export function CharmPanel({ d, set, model }: PanelProps) {
   return (
     <>
       <Section title="Keychain loop" hint="A ring on the side of the shell, so you can hang the clicker on your keys or bag.">
-        <Toggle label="Add a loop" checked={c.on} onChange={(v) => up({ on: v })} />
+        <Toggle label="Add a loop" checked={c.on} onChange={on => set(prev => ({
+          ...prev, charm: { ...prev.charm, on }, sculpt: { ...prev.sculpt, magnet: false },
+        }))} />
         {c.on && model && ob && (
           <div className="flex items-center gap-4">
             <div className="relative size-28 shrink-0 cursor-crosshair rounded-2xl bg-sunk"
@@ -472,6 +509,7 @@ export function UndersidePanel({ d, set, model }: PanelProps) {
               {/* seen from below: mirrored left/right */}
               <g transform="scale(-1,1)">
                 <path d={toSvgD(model.outline)} fill={d.colors.shell} stroke="#0003" strokeWidth={0.5} />
+                {model.magnet.length > 0 && <path d={toSvgD(model.magnet)} fill="#0004" stroke="#0005" strokeWidth={.3} />}
                 {model.feet.length > 0 && <path d={toSvgD(model.feet)} fill="#0002" />}
               </g>
               {u.text && <text x={-model.mech[0]} y={-model.mech[1]} fontSize={u.size} textAnchor="middle" dominantBaseline="middle" fill="#0006" style={{ fontFamily: `"${u.font}"` }}>{u.text}</text>}
@@ -552,7 +590,7 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
       <Section title="Fit" hint="How tight the printed parts go together. If you're not sure, leave it on Standard.">
         <div className="grid grid-cols-3 gap-2">
           {(Object.keys(FIT_PRESETS) as (keyof typeof FIT_PRESETS)[]).map((k) => (
-            <button key={k} type="button" onClick={() => up({ ...FIT_PRESETS[k].v, preset: k })}
+            <button key={k} type="button" onClick={() => up({ ...FIT_PRESETS[k].v, ...(d.starter && k === "standard" && { skirtGap: STARTER_GAP }), preset: k })}
               className={cx("relative rounded-xl border-[1.5px] p-2.5 text-left transition", f.preset === k ? "border-accent bg-accent-soft" : "border-line bg-panel hover:border-line-2")}>
               {f.preset === k && <Check className="absolute right-2 top-2 size-3.5 text-accent" />}
               <div className="text-[13px] font-bold">{FIT_PRESETS[k].label}</div>
@@ -573,18 +611,18 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
         )}
       </Section>
       <Section title="How it stacks up" hint="Side view of your clicker, to scale.">
-        <StackDiagram d={d} model={model} />
-        <Slider label="Press gap" unit="mm" min={3.6} max={7} step={0.05} def={D0.fit.travel} value={f.travel} onChange={(v) => setF({ travel: v })}
+        {d.starter ? <Note>{d.mech.kind === "stem" ? "The stem sits inside the top. Use Explode and turn the view underneath to inspect the cross." : "The top slides inside the shell. Use Slice to check the fit."}</Note> : <StackDiagram d={d} model={model} />}
+        <Slider label={d.starter ? "Press travel" : "Press gap"} unit="mm" min={3.6} max={7} step={0.05} def={D0.fit.travel} value={f.travel} onChange={(v) => setF({ travel: v })}
           tip="How far the button can be pressed down. An MX switch moves 4 mm, so keep it a bit more than that. Smaller = the button bottoms out on the shell." />
       </Section>
       <Section title="Fine tuning" action={<button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-xs font-semibold text-muted hover:text-ink">{adv ? "Hide" : "Show"}<ChevronDown className={cx("size-3.5 transition", adv && "rotate-180")} /></button>}>
         {!adv ? <p className="text-xs text-muted">Only needed if a test print came out too tight or too loose.</p> : (
           <>
             <Slider label="Keycap seat" unit="mm" min={-1} max={2} step={0.05} def={D0.fit.seat} value={f.seat} onChange={(v) => setF({ seat: v })} tip="Moves the keycap up or down on the switch stem. Raise it if the keycap hits the switch body." />
-            <Slider label="Lid clearance" unit="mm" min={0.2} max={1.5} step={0.05} def={D0.fit.skirtGap} value={f.skirtGap} onChange={(v) => setF({ skirtGap: v })} tip="Air gap around the inner wall and the cover skirt, so the button doesn't rub on the base." />
+            <Slider label="Lid clearance" unit="mm" min={0.2} max={1.5} step={0.05} def={d.starter ? STARTER_GAP : D0.fit.skirtGap} value={f.skirtGap} onChange={(v) => setF({ skirtGap: v })} tip="Space on each side between the moving top and the shell. Increase it if the button rubs." />
             <Slider label="Socket fit" min={0.96} max={1.06} step={0.005} def={1} value={f.sockScale} onChange={(v) => setF({ sockScale: v })} format={(v) => `${(v * 100).toFixed(1)}%`} tip="Make the switch hole bigger (above 100%) if the switch is hard to push in, smaller if it falls out." />
             <Slider label="Keycap fit" min={0.96} max={1.06} step={0.005} def={1} value={f.capScale} onChange={(v) => setF({ capScale: v })} format={(v) => `${(v * 100).toFixed(1)}%`} tip="Bigger if the keycap is too tight on the stem, smaller if it's loose." />
-            {d.mech.kind === "dome" && <Toggle label="Print dome cap joined to the top" checked={f.fuse} onChange={(v) => up({ fuse: v })} tip="One piece instead of gluing. The top2 stem plug is always joined to the top." />}
+            {d.mech.kind === "dome" && <Toggle label="Print dome cap joined to the top" checked={f.fuse} onChange={(v) => up({ fuse: v })} tip="Print the dome and button top as one piece." />}
           </>
         )}
       </Section>
@@ -593,7 +631,7 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
 }
 
 /* ---------------- Project ---------------- */
-export function ProjectPanel({ model, onSave, onLoad, onStl, name, setName }: PanelProps & { onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
+export function ProjectPanel({ d, model, onSave, onLoad, onStl, name, setName }: PanelProps & { onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
   const cols = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
   return (
     <>
@@ -603,16 +641,22 @@ export function ProjectPanel({ model, onSave, onLoad, onStl, name, setName }: Pa
           <Btn variant="outline" onClick={onSave}>Save project</Btn>
           <Btn variant="outline" onClick={onLoad}>Open project</Btn>
         </div>
-        <Btn variant="soft" className="w-full" onClick={onStl}>Download STL pack (zip)</Btn>
+        <Btn variant="soft" className="w-full" disabled={!model} onClick={onStl}>Download STL pack (zip)</Btn>
       </Section>
       {model && (
         <Section title="Print summary">
           <div className="flex flex-wrap gap-1.5">{cols.map((c) => <span key={c} className="flex items-center gap-1.5 rounded-full bg-sunk py-1 pl-1 pr-2.5 font-mono text-[11px]"><span className="size-4 rounded-full border border-black/10" style={{ background: c }} />{c}</span>)}</div>
           <Note>{cols.length} filament colour{cols.length === 1 ? "" : "s"} · {model.dims.w.toFixed(0)} × {model.dims.d.toFixed(0)} × {model.dims.top.toFixed(0)} mm assembled.</Note>
           <ul className="list-disc space-y-1.5 pl-4 text-xs text-ink-2">
+            {d.starter ? <>
+              <li>{d.mech.kind === "stem" ? "Print upright with the rim and centre post on the bed. Check bridging inside the pocket and support any raised loop or handle." : "Print upright. Support the underside of the sculpted top and any raised loop or handle."}</li>
+              <li>Keep supports clear of the switch socket and stem hole. Check the fit before assembly.</li>
+              <li>Seat the MX switch in the shell and press the top onto the stem.</li>
+            </> : <>
             <li>Print the shell upright, no supports.</li>
             <li>Print the button top flat side down.</li>
             <li>Push an MX switch into the socket, press the keycap onto the stem, glue the button top on.</li>
+            </>}
           </ul>
         </Section>
       )}

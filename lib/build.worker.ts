@@ -5,7 +5,7 @@
  */
 import type { Font } from "opentype.js";
 import { artInMm, buildModel, type Model } from "./build";
-import { loadModels, type MechModels } from "./models";
+import { loadModels } from "./models";
 import { loadFont } from "./fonts";
 import { tileFromSrc } from "./tiles";
 import type { TileSampler } from "./shell";
@@ -18,8 +18,7 @@ export type BuildReply =
   | { id: number; ok: true; model: Omit<Model, "parts"> & { parts: WirePart[] }; missing: string[]; ms: number }
   | { id: number; ok: false; error: string };
 
-let models: MechModels | null = null;
-const modelsP = loadModels().then((m) => (models = m)).catch(() => null);
+const modelsP = loadModels().catch(() => null);
 const fonts = new Map<string, Font>();
 const badFonts = new Set<string>();
 let tileKey = "", tile: TileSampler | null = null;
@@ -38,7 +37,8 @@ async function pump() {
 
 async function handle({ id, design, art, locked }: BuildRequest) {
   const t0 = performance.now();
-  await modelsP;
+  const models = await modelsP;
+  if (!models) throw new Error("Could not load the switch parts. Reload the page to retry.");
   const fam = [...new Set([...design.texts.map((t) => t.font), design.under.text ? design.under.font : ""].filter((f) => f && !fonts.has(f) && !badFonts.has(f)))];
   const missing: string[] = [];
   await Promise.all(fam.map((f) => loadFont(f).then((font) => fonts.set(f, font)).catch(() => { badFonts.add(f); missing.push(f); })));

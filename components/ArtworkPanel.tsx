@@ -1,7 +1,9 @@
 "use client";
 import dynamic from "next/dynamic";
+import Image from "next/image";
+import { STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
 import { useRef, useState } from "react";
-import { Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
+import { Box, Check, Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
 import type { Design } from "@/lib/types";
 import type { Model } from "@/lib/build";
 import { TRACE_PRESETS, type Artwork, type TracePreset, type Tracer } from "@/lib/types";
@@ -25,6 +27,8 @@ const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
 ];
 
 interface Props {
+  starter: Starter | null;
+  onStarter: (id: Starter) => void;
   tracer: Tracer;
   setTracer: (tracer: Tracer) => void;
   art: Artwork | null;
@@ -35,8 +39,11 @@ interface Props {
   children?: React.ReactNode;
 }
 
-export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer, children }: Props) {
-  const [src, setSrc] = useState<Src>("photo");
+export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt, tracer, setTracer, children }: Props) {
+  const [src, setSrc] = useState<Src>(starter ? "sticker" : "photo");
+  const [editing, setEditing] = useState(!!starter);
+  const scrollPane = useRef<HTMLFieldSetElement>(null);
+  const [gallery, setGallery] = useState<"models" | "stickers">("models");
   const [busy, setBusy] = useState<{ stage: string; pct: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [word, setWord] = useState({ text: "Yay!", font: "Lilita One", color: "#ff5a3c", outline: "#ffffff" });
@@ -85,7 +92,7 @@ export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer,
       <div className="px-4 pb-3 pt-3">
         <div className="grid grid-cols-4 gap-1.5">
           {SOURCES.map((s) => (
-            <button key={s.id} type="button" onClick={() => setSrc(s.id)}
+            <button key={s.id} type="button" onClick={() => { setSrc(s.id); setEditing(false); }}
               className={cx("flex flex-col items-center gap-1 rounded-xl border py-2 text-[10px] font-semibold transition",
                 src === s.id ? "border-accent bg-accent text-white shadow-[0_6px_14px_-8px_color-mix(in_srgb,var(--accent)_90%,transparent)]" : "border-line bg-panel text-ink-2 hover:border-line-2")}>
               {s.icon}{s.label}
@@ -94,8 +101,10 @@ export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer,
         </div>
       </div>
 
-      <fieldset disabled={!!busy} className="scroll-thin min-w-0 flex-1 overflow-y-auto">
+      <fieldset ref={scrollPane} disabled={!!busy} className="scroll-thin min-w-0 flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
+          {starter && (src !== "sticker" || gallery === "stickers") &&
+            <p className="mb-3 text-xs text-ink-2">Adding artwork will replace {STARTERS[starter].name} with a picture clicker.</p>}
           {src === "photo" && (
             <div
               onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -132,18 +141,63 @@ export default function ArtworkPanel({ art, setArt, onNewArt, tracer, setTracer,
               <Btn variant="primary" className="w-full" onClick={() => run(async () => {
                 await loadFont(word.font); await document.fonts.ready;
                 return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress, tracer);
-              }, false)}>Use as artwork</Btn>
+              })}>Use as artwork</Btn>
             </div>
           )}
+          {src === "photo" && !starter && !art && (
+            <button type="button" className="mt-3 flex w-full items-center gap-3 rounded-xl bg-sunk px-3 py-2 text-left text-[13px] font-semibold hover:bg-line"
+              onClick={() => { setSrc("sticker"); setGallery("models"); }}>
+              <Image src="/starters/bunny.png" alt="" width={54} height={45} unoptimized />
+              Browse 3D starters
+              <Box className="ml-auto size-4" />
+            </button>
+          )}
           {src === "sticker" && (
-            <div className="grid grid-cols-3 gap-2">
-              {STICKERS.map((s) => (
-                <button key={s.id} type="button" onClick={() => run(() => makeSvg(s.svg, s.label, "sticker", progress))}
-                  className="rounded-2xl bg-sunk p-2 text-[11px] font-semibold text-ink-2 transition hover:-translate-y-0.5 hover:bg-line">
-                  <span className="mb-1 block h-14" dangerouslySetInnerHTML={{ __html: s.svg.replace("<svg ", '<svg width="100%" height="100%" ') }} />
-                  {s.label}
-                </button>
-              ))}
+            <div className="space-y-3">
+              <Segmented value={gallery} onChange={setGallery} options={[
+                { id: "models", label: "3D clickers", icon: <Box className="size-4" /> },
+                { id: "stickers", label: "Stickers", icon: <Sticker className="size-4" /> },
+              ]} />
+              {gallery === "models" && editing && starter ? (
+                <Btn variant="outline" className="w-full" onClick={() => setEditing(false)}>
+                  <Box className="size-4" /> Browse all 3D clickers
+                </Btn>
+              ) : gallery === "models" ? (
+                <>
+                  <p className="text-xs text-ink-2">Choose a complete clicker to replace this design. You can undo the change.</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {STARTER_IDS.map(id => {
+                      const item = STARTERS[id];
+                      return (
+                        <button key={id} type="button" aria-pressed={starter === id} onClick={() => {
+                          onStarter(id);
+                          setEditing(true);
+                          scrollPane.current?.scrollTo(0, 0);
+                        }}
+                          className={cx("group relative overflow-hidden rounded-2xl border-2 text-[12px] font-bold transition",
+                            starter === id ? "border-accent bg-accent-soft text-accent" : "border-line hover:border-line-2")}>
+                          <span className="grid place-items-center py-1.5" style={{ backgroundColor: item.background }}>
+                            <Image src={`/starters/${id}.png`} width={108} height={90} unoptimized alt=""
+                              className="drop-shadow-[0_5px_4px_#57273826] transition-transform group-hover:scale-105" />
+                          </span>
+                          <span className="block py-1.5">{item.name}</span>
+                          {starter === id && <Check className="absolute right-1.5 top-1.5 size-5 rounded-full bg-accent p-1 text-white" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="grid grid-cols-3 gap-2">
+                  {STICKERS.map((s) => (
+                    <button key={s.id} type="button" onClick={() => run(() => makeSvg(s.svg, s.label, "sticker", progress))}
+                      className="rounded-2xl bg-sunk p-2 text-[11px] font-semibold text-ink-2 transition hover:-translate-y-0.5 hover:bg-line">
+                      <span className="mb-1 block h-14" dangerouslySetInnerHTML={{ __html: s.svg.replace("<svg ", '<svg width="100%" height="100%" ') }} />
+                      {s.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

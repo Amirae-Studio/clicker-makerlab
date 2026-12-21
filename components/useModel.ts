@@ -9,6 +9,7 @@ import type { Paths } from "@/lib/geom";
 /** Builds the model in a worker; returns the newest finished model and whether a build is running. */
 export function useModel(design: Design, art: Artwork | null, locked: Paths | null, onMissingFont: (f: string) => void) {
   const [model, setModel] = useState<Model | null>(null);
+  const [error, setError] = useState<string | null>(null);
   type Inputs = { design: Design; art: Artwork | null; locked: Paths | null };
   const [builtFor, setBuiltFor] = useState<Inputs | null>(null);
   const sent = useRef(new Map<number, Inputs>());
@@ -27,7 +28,11 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
       sent.current.delete(r.id);
       if (r.id !== seq.current) return; // stale
       if (inp) setBuiltFor(inp);
-      if (!r.ok) { console.error("build failed:", r.error); return; }
+      setError(r.ok ? null : r.error);
+      if (!r.ok) {
+        setModel(null);
+        return;
+      }
       r.missing.forEach((f) => missing.current(f));
       const parts = r.model.parts.map((p) => {
         const geo = new THREE.BufferGeometry();
@@ -53,5 +58,5 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
   }, [design, art, locked]);
 
   const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked;
-  return { model, building };
+  return { model, building, error: building ? null : error };
 }

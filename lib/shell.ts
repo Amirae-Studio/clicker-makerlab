@@ -62,6 +62,9 @@ const VARIES_UP: Texture[] = ["custom", "swirl", "rings", "knurl", "bubbles", "b
 export interface ShellOpts {
   height: number;
   wall: number;
+  inner?: Paths;
+  /** Round vessels narrow below the lowest moving surface. */
+  bowl?: { depth: number; height: number; inner: boolean };
   floor: number;
   texture: Texture;
   depth: number;     // mm the texture stands proud
@@ -74,7 +77,9 @@ export interface ShellOpts {
   /** polygons cut up into the underside (engraving, feet dimples) */
   recess?: Paths;
   recessDepth?: number;
-  /** extra outward relief (mm) at a point of the outer wall: emboss */
+  /** Isolated pocket in solid material outside the hollow bore. */
+  tabPocket?: { contour: Pt[]; depth: number };
+  /** Change the outer profile in mm, preserving the bore. */
   relief?: (x: number, y: number, z: number, nx: number, ny: number) => number;
   /** custom pattern tile + how many rows of it up the wall (0 = keep the tile square) */
   tile?: TileSampler | null;
@@ -139,7 +144,7 @@ export function bottomRadius(want: number, height: number, wall: number, floor: 
 export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGeometry; band: THREE.BufferGeometry | null; inner: Paths } | null {
   const main = mainContour(outline);
   if (!main) return null;
-  const inner0 = mainContour(offset([main], -o.wall));
+  const inner0 = mainContour(o.inner ?? offset([main], -o.wall));
   if (!inner0) return null;
 
   const ring = resample(main, 0.45, 1100);
@@ -165,7 +170,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
 
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
-  const varies = (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
+  const varies = !!o.bowl || (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
   const dz = varies ? Math.min(custom ? 0.3 : 0.4, H / 30) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = 12;
@@ -180,13 +185,23 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
 
   const inset = (z: number) => roundIn(rb, z) + roundIn(r, H - z);
   const fade = (z: number) => sstep(0, fadeB, z) * sstep(0, fadeLen, H - z);
+  const waist = (x: number, y: number, z: number): V3 => {
+    const lower = o.bowl ? Math.max(0, 1 - z / o.bowl.height) : 0;
+    const ratio = o.bowl && lower ? 1 - o.bowl.depth * lower ** 1.85 / Math.hypot(x, y) : 1;
+    return [snap(x * ratio), snap(y * ratio), z];
+  };
   const outerAt = (i: number, z: number): V3 => {
     const [x, y] = ring[i], [nx, ny] = nrm[i];
     let d = 0;
     if (o.depth > 0 && o.texture !== "smooth") d += o.depth * texture(o.texture, (s[i] / L) * reps, (z / H) * upReps, o.twist / upReps, o.tile) * fade(z);
-    if (o.relief) d += o.relief(x, y, z, nx, ny) * fade(z);
     d -= inset(z);
-    return [snap(x + nx * d), snap(y + ny * d), z];
+    if (o.relief) {
+      const shift = o.relief(x, y, z, nx, ny);
+      // Outward detailing fades near the bevel. A taper continues to the
+      // foot, but must leave at least 1.2 mm around the hollow interior.
+      d += shift > 0 ? shift * fade(z) : Math.max(shift, 1.2 - o.wall + inset(Math.max(z, o.floor)));
+    }
+    return waist(x + nx * d, y + ny * d, z);
   };
   const outerNormal = (i: number, z: number): V3 => {
     const nz = z < H / 2
@@ -197,18 +212,30 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   };
 
   const innerRing = resample(inner0, 0.6, 900);
-  const recess = o.recess && o.recess.length ? o.recess : null;
   const rd = Math.min(o.recessDepth ?? 0.6, o.floor - 0.4);
+  const recess = rd > .1 && o.recess ? o.recess.slice() : [];
+  if (o.tabPocket) recess.push(o.tabPocket.contour);
+  const depthAt = (p: Pt[]) => p === o.tabPocket?.contour ? o.tabPocket.depth : rd;
 
   const solid = (z0: number, z1: number, bottom: "full" | "annulus") => {
     const m = new Mesh();
     const levels = Z.filter((z) => z >= z0 - 1e-6 && z <= z1 + 1e-6);
     const rows = levels.map((z) => ring.map((_, i) => outerAt(i, z)));
+    // Follow the actual moulded profile at each height for soft highlights.
+    const smooth = o.texture === "smooth" && (o.relief || o.bowl) ? rows.map((row, k) => row.map((_, i): V3 => {
+      const p = rows[Math.max(0, k - 1)][i], q = rows[Math.min(rows.length - 1, k + 1)][i];
+      const [nx, ny] = nrm[i];
+      const dz = q[2] - p[2], slope = (p[0] - q[0]) * nx + (p[1] - q[1]) * ny;
+      const l = Math.hypot(dz, slope) || 1;
+      return [nx * dz / l, ny * dz / l, slope / l];
+    })) : null;
     for (let k = 0; k < rows.length - 1; k++)
       for (let i = 0; i < N; i++) {
         const j = (i + 1) % N;
         m.quad(rows[k][i], rows[k][j], rows[k + 1][j], rows[k + 1][i]);
-        if (o.texture === "smooth" && !o.relief) {
+        if (smooth) {
+          m.outerNormals.push(...smooth[k][i], ...smooth[k][j], ...smooth[k+1][j], ...smooth[k][i], ...smooth[k+1][j], ...smooth[k+1][i]);
+        } else if (o.texture === "smooth") {
           const a = outerNormal(i, levels[k]), b = outerNormal(j, levels[k]);
           const c = outerNormal(j, levels[k + 1]), d = outerNormal(i, levels[k + 1]);
           m.outerNormals.push(...a, ...b, ...c, ...a, ...c, ...d);
@@ -218,37 +245,45 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     const fl = Math.max(z0, Math.min(o.floor, z1));
     // inner wall (faces inward) from floor (or z0) to z1
     const iz0 = bottom === "full" ? fl : z0;
-    const IR = innerRing.map(([x, y]) => [snap(x), snap(y)] as [number, number]);
-    const In = innerRing.length;
-    for (let i = 0; i < In; i++) {
-      const j = (i + 1) % In;
-      m.quad([IR[i][0], IR[i][1], iz0], [IR[j][0], IR[j][1], iz0], [IR[j][0], IR[j][1], z1], [IR[i][0], IR[i][1], z1], true);
+    const innerAt = (z: number): V3[] => innerRing.map(([x, y]) =>
+      o.bowl?.inner ? waist(x, y, z) : [snap(x), snap(y), z]);
+    let inside = innerAt(iz0);
+    const floorRing = ring2(inside);
+    const innerLevels = o.bowl?.inner ? levels.filter(z => z > iz0 && z < z1 && z < o.bowl!.height) : [];
+    for (const level of [...innerLevels, z1]) {
+      const next = innerAt(level);
+      for (let i = 0; i < inside.length; i++) {
+        const j = (i + 1) % inside.length;
+        m.quad(inside[i], inside[j], next[j], next[i], true);
+      }
+      inside = next;
     }
+    const IR = ring2(inside);
     // top annulus
     m.cap(ring2(rows[rows.length - 1]), [IR.slice().reverse()], z1, true);
     if (bottom === "annulus") {
-      m.cap(ring2(rows[0]), [IR.slice().reverse()], z0, false);
+      m.cap(ring2(rows[0]), [floorRing.slice().reverse()], z0, false);
     } else {
       // inner floor facing up
-      m.cap(IR, [], fl, true);
+      m.cap(floorRing, [], fl, true);
       // underside, with optional recesses
-      if (recess && rd > 0.1) {
+      if (recess.length) {
         const outers = recess.filter(isOuter), holes = recess.filter((p) => !isOuter(p));
         const P = (p: Pt[]) => p.map((q) => [q.X / SC, q.Y / SC] as [number, number]);
         m.cap(ring2(rows[0]), outers.map(P), z0, false);
         for (const h of holes) m.cap(P(h), [], z0, false); // islands inside letters
         // recess walls face into the cut (left side of each contour)
         for (const c of recess) {
-          const pts = P(c);
+          const pts = P(c), ceiling = z0 + depthAt(c);
           for (let i = 0; i < pts.length; i++) {
             const a = pts[i], b = pts[(i + 1) % pts.length];
-            m.quad([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], z0 + rd], [a[0], a[1], z0 + rd], true);
+            m.quad([a[0], a[1], z0], [b[0], b[1], z0], [b[0], b[1], ceiling], [a[0], a[1], ceiling], true);
           }
         }
         // recess ceilings (facing down)
         for (const p of outers) {
           const own = holes.filter((h) => inside1(p, h[0]));
-          m.cap(P(p), own.map(P), z0 + rd, false);
+          m.cap(P(p), own.map(P), z0 + depthAt(p), false);
         }
       } else m.cap(ring2(rows[0]), [], z0, false);
     }

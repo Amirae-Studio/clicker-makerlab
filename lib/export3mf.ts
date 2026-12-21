@@ -11,13 +11,17 @@ const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributo
 
 interface Group { name: string; parts: Part[]; flip?: boolean }
 
-/** Print groups: every stage becomes its own object, laid flat on the bed. The button top is turned over (picture face down). */
+/** Print groups: every stage becomes its own object, laid flat on the bed. Flat tops print picture face down. Sculpted tops stay upright. */
 export function printGroups(parts: Part[]): Group[] {
   const by = (s: Part["stage"]) => parts.filter((p) => p.print && p.stage === s);
+  const lid = by("lid");
+  const crown = lid.find(p => p.key === "sculpt-crown");
+  // Put the details first so the slicer assigns their overlap to the
+  // detail filament. The two large background solids come last.
+  const ordered = [...lid.filter(p => p !== crown && p.key !== "lid"), ...lid.filter(p => p === crown || p.key === "lid")];
   return [
     { name: "Shell", parts: by("shell") },
-    // the plain top goes last: where coloured parts overlap it (flush art), the slicer keeps the colour
-    { name: "Button top", parts: [...by("lid").filter((p) => p.key !== "lid"), ...by("lid").filter((p) => p.key === "lid")], flip: true },
+    { name: "Button top", parts: ordered, flip: !crown },
     { name: "Keycap", parts: by("cap") },
   ].filter((g) => g.parts.length);
 }
@@ -41,7 +45,7 @@ function weld(geo: THREE.BufferGeometry, M: THREE.Matrix4) {
   return { verts, tris };
 }
 
-/** Pack the groups on the bed side by side, each resting at z = 0 (the top turned over first). */
+/** Pack the groups on the bed side by side, each resting at z = 0. */
 function layout(groups: Group[], bedW: number, bedD: number) {
   const GAP = 10;
   const items = groups.map((g) => {

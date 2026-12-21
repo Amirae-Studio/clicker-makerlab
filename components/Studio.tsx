@@ -5,7 +5,8 @@ import {
   Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
   Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play,
 } from "lucide-react";
-import { DEFAULT_DESIGN, BEDS, migrateDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import { DEFAULT_DESIGN, BEDS, migrateDesign, starterDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import type { Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
 import { mmToArt } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
@@ -19,7 +20,7 @@ import ArtworkPanel, { ArtColoursPanel } from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
 import Canvas2D from "./Canvas2D";
 import {
-  SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, SwitchPanel, CharmPanel,
+  StarterPanel, SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, SwitchPanel, CharmPanel,
   UndersidePanel, TolerancePanel, ProjectPanel, ArtPlacementPanel,
 } from "./panels";
 
@@ -85,7 +86,7 @@ export default function Studio() {
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
   // all the heavy geometry runs in a web worker, so the page never freezes
-  const { model, building } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
+  const { model, building, error: modelError } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
 
   /* eslint-disable react-hooks/set-state-in-effect -- capture the outline at the moment the footprint is frozen */
   useEffect(() => {
@@ -117,10 +118,26 @@ export default function Studio() {
     const has = sel.some((q) => q.piece === at);
     setPicked(add ? (has ? sel.filter((q) => q.piece !== at) : [...sel, { idx: hit.idx, piece: at }]) : [{ idx: hit.idx, piece: at }]);
   };
-  const animKey = `${art?.src.length ?? 0}:${art?.colors ?? 0}:${art?.preset ?? ""}`;
+  const animKey = design.starter ?? `${art?.src.length ?? 0}:${art?.colors ?? 0}:${art?.preset ?? ""}`;
 
   // a fresh picture goes straight onto the button
-  const onNewArt = useCallback((a: Artwork) => { setArt(a); setView("3d"); }, [setArt]);
+  const { reset } = h;
+  const onNewArt = useCallback((a: Artwork) => {
+    if (design.starter) {
+      reset({ design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
+    } else setArt(a);
+    setView("3d");
+  }, [design, reset, setArt]);
+
+  const onStarter = (id: Starter) => {
+    if (design.starter !== id) reset({ design: starterDesign(id, design), art: null });
+    closePick();
+    setSelected(null);
+    setView("3d");
+    setExploded(false);
+    setSlice(false);
+    if (!wide) setTab(null);
+  };
 
   // keyboard + paste
   useEffect(() => {
@@ -154,7 +171,9 @@ export default function Studio() {
       const f = i.files?.[0]; if (!f) return;
       try {
         const j = JSON.parse(await f.text());
-        h.reset({ design: migrateDesign(j.design), art: j.art ?? null });
+        const opened = migrateDesign(j.design);
+        h.reset({ design: opened, art: opened.starter ? null : j.art ?? null });
+        if (opened.starter) { setView("3d"); setExploded(false); setSlice(false); }
         if (j.name) setName(j.name);
         setToast("Project opened");
       } catch { setToast("That file isn't a Clicker Labs project"); }
@@ -169,12 +188,12 @@ export default function Studio() {
       case "text": return <LetteringPanel {...props} selected={selected} onSelect={setSelected} />;
       case "shell": return <ShellPanel {...props} />;
       case "palette": return <PalettePanel {...props} />;
-      case "colors": return <ArtColoursPanel art={art} setArt={setArt} d={design} set={setDesign} model={model} onPickPieces={() => { setPicked([]); setMulti(true); }} />;
+      case "colors": return design.starter ? <StarterPanel {...props} /> : <ArtColoursPanel art={art} setArt={setArt} d={design} set={setDesign} model={model} onPickPieces={() => { setPicked([]); setMulti(true); }} />;
       case "switch": return <SwitchPanel {...props} />;
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
-      case "project": return <ProjectPanel {...props} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)} />;
+      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)} />;
       default: return null;
     }
   })();
@@ -233,7 +252,7 @@ export default function Studio() {
         </div>
         <Btn variant="outline" className="h-9" onClick={load}>Open</Btn>
         <Btn variant="outline" className="h-9" onClick={save}>Save</Btn>
-        <button type="button" className="export-key" onClick={doExport} disabled={!model || exporting}><Download className="size-4" />{exporting ? "Packing…" : "Export 3MF"}</button>
+        <button type="button" className="export-key" onClick={doExport} disabled={!model || building || exporting}><Download className="size-4" />{exporting ? "Packing…" : "Export 3MF"}</button>
       </header>
 
       <div className="flex min-h-0 flex-1">
@@ -245,7 +264,7 @@ export default function Studio() {
               {g.tools.map((t) => (
                 <button key={t.id} type="button" onClick={() => toggleTab(t.id)} aria-label={t.label} aria-pressed={tab === t.id} className="key group">
                   <span className="cap">{t.icon}</span>
-                  {t.id === "art" && art && tab !== "art" && <span className="absolute right-1 top-1 z-[2] size-2 rounded-full bg-accent ring-2 ring-[var(--cap-top)]" />}
+                  {t.id === "art" && (art || design.starter) && tab !== "art" && <span className="absolute right-1 top-1 z-[2] size-2 rounded-full bg-accent ring-2 ring-[var(--cap-top)]" />}
                   {t.id === "text" && design.texts.length > 0 && <span className="absolute -right-1.5 -top-1.5 z-[2] grid h-[17px] min-w-[17px] place-items-center rounded-full bg-ink px-1 text-[10px] font-bold text-panel">{design.texts.length}</span>}
                   {tab !== t.id && (
                     <span className="pointer-events-none absolute left-[calc(100%+14px)] top-1/2 z-50 -translate-y-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12.5px] font-semibold text-panel opacity-0 shadow-soft transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
@@ -263,7 +282,7 @@ export default function Studio() {
         <div className="absolute inset-0">
         {view === "3d" ? (
           <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
-            focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
+            starter={design.starter} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             opts={{ exploded: exploded && !play, slice: slice && !play, bed, plate, dark }} />
         ) : (
@@ -293,8 +312,8 @@ export default function Studio() {
         <section className={cx(panelBox, tab !== "art" && "hidden")}>
           {panelHead("Picture")}
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <ArtworkPanel tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt}>
-              <ArtPlacementPanel {...props} />
+            <ArtworkPanel starter={design.starter} onStarter={onStarter} tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt}>
+              {design.starter ? <StarterPanel {...props} /> : <ArtPlacementPanel {...props} />}
             </ArtworkPanel>
           </div>
         </section>
@@ -312,7 +331,7 @@ export default function Studio() {
             </>
           )}
           <span className="mx-1 h-5 w-px bg-line" />
-          <button type="button" title="Press your clicker" disabled={!model} className="export-key sm" onClick={startPlay}><Play className="size-3.5 fill-current" />Play</button>
+          <button type="button" title="Press your clicker" disabled={!model || building} className="export-key sm" onClick={startPlay}><Play className="size-3.5 fill-current" />Play</button>
         </div>
 
         {/* status */}
@@ -331,6 +350,7 @@ export default function Studio() {
           </div>
         )}
         <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex w-[232px] flex-col items-stretch gap-2">
+          {modelError && <div role="alert" className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900">{modelError}</div>}
           {model && model.notes.map((w) => (
             <div key={w} className="pop-in pointer-events-auto flex gap-2 rounded-xl border border-mint/25 bg-panel px-3 py-2.5 text-xs font-medium text-ink-2 shadow-soft">
               <Sparkles className="size-4 shrink-0 text-mint" />{w}
