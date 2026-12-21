@@ -6,6 +6,7 @@ import {
   Link2,
   Maximize2,
   Pipette,
+  RotateCcw,
   Unlink2,
   X,
 } from "lucide-react";
@@ -311,6 +312,17 @@ export default function ContextualToolbar({
           </button>
         )}
 
+        {/* Reset */}
+        <button
+          type="button"
+          title="Reset element overrides"
+          onClick={() => emitEdit({ reset: true }, true)}
+          className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-ink-2 transition hover:bg-sunk hover:text-ink"
+        >
+          <RotateCcw className="size-3.5" />
+          <span>Reset</span>
+        </button>
+
         {/* Scope switcher & Apply/Cancel when multi-match */}
         {hasMultiMatch && (
           <>
@@ -367,7 +379,18 @@ export default function ContextualToolbar({
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-[11.5px] font-bold text-ink">
                 <span>Color</span>
-                <span className="font-mono text-[10.5px] uppercase text-muted">{currentColor}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10.5px] uppercase text-muted">{currentColor}</span>
+                  <button
+                    type="button"
+                    title="Reset color"
+                    onClick={() => emitEdit({ reset: true }, true)}
+                    className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
+                  >
+                    <RotateCcw className="size-3" />
+                    <span>Reset</span>
+                  </button>
+                </div>
               </div>
               <div className="grid grid-cols-8 gap-1.5">
                 {swatches.map((c) => {
@@ -436,7 +459,18 @@ export default function ContextualToolbar({
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <span className="text-[11.5px] font-bold text-ink">Clicker Size</span>
-                    <span className="font-mono text-[10.5px] text-muted">{shellSize.toFixed(1)} mm</span>
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[10.5px] text-muted">{shellSize.toFixed(1)} mm</span>
+                      <button
+                        type="button"
+                        title="Reset size to 42 mm"
+                        onClick={() => emitEdit({ designSize: 42 } as PropertyPatch, true)}
+                        className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
+                      >
+                        <RotateCcw className="size-3" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <input
@@ -464,20 +498,41 @@ export default function ContextualToolbar({
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="text-[11.5px] font-bold text-ink">Size &amp; Scale</span>
-                      <button
-                        type="button"
-                        title={proportional ? "Proportional scaling locked" : "Independent X/Y/Z scaling"}
-                        onClick={() => setProportional((p) => !p)}
-                        className={cx(
-                          "flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition",
-                          proportional
-                            ? "border-accent/50 bg-accent-soft text-accent"
-                            : "border-line bg-sunk text-ink-2",
-                        )}
-                      >
-                        {proportional ? <Link2 className="size-3" /> : <Unlink2 className="size-3" />}
-                        <span>{proportional ? "Uniform" : "Free"}</span>
-                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          title={proportional ? "Proportional scaling locked" : "Independent X/Y/Z scaling"}
+                          onClick={() => setProportional((p) => !p)}
+                          className={cx(
+                            "flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition",
+                            proportional
+                              ? "border-accent/50 bg-accent-soft text-accent"
+                              : "border-line bg-sunk text-ink-2",
+                          )}
+                        >
+                          {proportional ? <Link2 className="size-3" /> : <Unlink2 className="size-3" />}
+                          <span>{proportional ? "Uniform" : "Free"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          title="Reset size & scale"
+                          onClick={() =>
+                            emitEdit(
+                              {
+                                transform: { scale: 1, scaleX: 1, scaleY: 1, scaleZ: 1 },
+                                ...(isArtLike && !isTraced && artScale !== undefined
+                                  ? { artScale: 1 }
+                                  : {}),
+                              } as PropertyPatch,
+                              true,
+                            )
+                          }
+                          className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
+                        >
+                          <RotateCcw className="size-3" />
+                          <span>Reset</span>
+                        </button>
+                      </div>
                     </div>
 
                     {proportional ? (
