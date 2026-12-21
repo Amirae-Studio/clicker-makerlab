@@ -17,7 +17,7 @@ import { parseProjectFile, serializeProjectFile } from "@/lib/models";
 import {
   addModelToSnapshot, duplicateModelInSnapshot, removeModelFromSnapshot, switchActiveModel, updateModelInSnapshot,
 } from "@/lib/project";
-import { applyPropertyWithScope, countMatchingTargets, type PropertyPatch } from "@/lib/matching";
+import { applyPropertyWithScope, countMatchingTargets } from "@/lib/matching";
 import type { ContextualOverlayContext, Picked, PickHit } from "./Viewport3D";
 import type { Paths } from "@/lib/geom";
 import { export3mf, exportStlZip, download } from "@/lib/export3mf";
@@ -81,8 +81,6 @@ export default function Studio() {
   const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
-  const [hoveredElement, setHoveredElement] = useState<SelectedElement | null>(null);
-  const [hoverPinned, setHoverPinned] = useState(false);
   const [activeScope, setActiveScope] = useState<ApplyScope>("element");
   const [recentColors, setRecentColors] = useState<string[]>([]);
   const [name, setName] = useState("my-clicker");
@@ -126,9 +124,7 @@ export default function Studio() {
     setPicked([]);
     setMulti(false);
     setSelectedElement(null);
-    setHoveredElement(null);
-    setHoverPinned(false);
-  }, [setSelected, setPicked, setMulti, setSelectedElement, setHoveredElement, setHoverPinned]);
+  }, [setSelected, setPicked, setMulti, setSelectedElement]);
 
   const effectiveSelectedElement = (() => {
     if (!selectedElement) return null;
@@ -140,7 +136,6 @@ export default function Studio() {
 
   const handleSelectElement = (el: SelectedElement | null) => {
     setSelectedElement(el);
-    setHoverPinned(false);
     if (!el) return;
     if (el.textId) {
       setSelected(el.textId);
@@ -189,7 +184,6 @@ export default function Studio() {
           bounds: part.bounds,
           artRef: { idx: hit.idx, piece: at },
         });
-        setHoverPinned(false);
       }
     }
   };
@@ -317,7 +311,6 @@ export default function Studio() {
           bounds: part.bounds,
           textId: id,
         });
-        setHoverPinned(false);
       }
     } else {
       setSelectedElement((prev) => (prev?.textId ? null : prev));
@@ -413,11 +406,13 @@ export default function Studio() {
       matchCounts={countMatchingTargets(snapshot, ctx.target)}
       activeScope={activeScope}
       onChangeScope={setActiveScope}
+      designSize={design.shape.size}
+      artScale={design.shape.artScale}
+      isTraced={!!art && design.shape.id === "traced"}
       onPreviewProperty={(patch) => {
         beginTransaction();
         if (effectiveSelectedElement?.id !== ctx.target.id) {
           setSelectedElement(ctx.target);
-          setHoverPinned(false);
         }
         preview((s) => applyPropertyWithScope(s, ctx.target, activeScope, patch));
       }}
@@ -430,35 +425,10 @@ export default function Studio() {
         }
         if (patch.hide) {
           setSelectedElement(null);
-          setHoveredElement(null);
-          setHoverPinned(false);
         }
       }}
       onCancelProperty={() => {
         cancelTransaction();
-        setHoverPinned(false);
-      }}
-      onMoreAction={(action) => {
-        const patch: PropertyPatch = action === "hide" ? { hide: true } : { reset: true };
-        cancelTransaction();
-        commitTransaction((s) => applyPropertyWithScope(s, ctx.target, activeScope, patch));
-        if (action === "hide") {
-          setSelectedElement(null);
-          setHoveredElement(null);
-          setHoverPinned(false);
-        }
-      }}
-      onPointerEnterToolbar={() => {
-        if (!effectiveSelectedElement && hoveredElement) {
-          setSelectedElement(hoveredElement);
-          setHoverPinned(true);
-        }
-      }}
-      onPointerLeaveToolbar={() => {
-        if (hoverPinned && !h.inTransaction) {
-          setSelectedElement(null);
-          setHoverPinned(false);
-        }
       }}
     />
   );
@@ -538,7 +508,7 @@ export default function Studio() {
           <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={`${activeModelId}:${animKey}`} building={building}
             starter={design.starter} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
             modelId={activeModelId} elementOverrides={design.elementOverrides} selectedElement={effectiveSelectedElement}
-            onSelectElement={handleSelectElement} onHoverElement={setHoveredElement} renderContextualOverlay={renderContextualOverlay}
+            onSelectElement={handleSelectElement} renderContextualOverlay={renderContextualOverlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             opts={{ exploded: exploded && !play, slice: slice && !play, bed, plate, dark }} />
         ) : (

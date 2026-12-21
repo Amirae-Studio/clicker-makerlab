@@ -434,3 +434,148 @@ test("repeated procedural sculpt sub-elements have distinct instanceId/key and s
   assert.equal(new Set(spots.map((p) => p.instanceId)).size, spots.length);
   assert.ok(spots.every((p) => p.matchKey === "sculpt:spots"));
 });
+
+test("socket protection ignores size, scale, transform, lift, designSize, and artScale", () => {
+  const m1 = createProjectModel({
+    id: "m1",
+    name: "Socket Test",
+    design: { ...structuredClone(DEFAULT_DESIGN), shape: { ...DEFAULT_DESIGN.shape, size: 42, artScale: 1 } },
+  });
+  const snap = normalizeSnapshot({
+    design: m1.design,
+    art: null,
+    models: [m1],
+    activeModelId: "m1",
+  });
+  const socketSel = {
+    id: "m1:socket",
+    modelId: "m1",
+    partKey: "socket",
+    semanticType: "structure:socket",
+    matchKey: "structure:socket",
+    label: "Switch socket",
+    stage: "shell",
+  };
+
+  const patched = applyPropertyWithScope(snap, socketSel, "all-models", {
+    size: 2,
+    scale: 1.8,
+    rotation: { x: 10, y: 20, z: 30 },
+    position: { x: 5, y: 6, z: 7 },
+    transform: { scale: 1.5, posX: 3 },
+    lift: 2.5,
+    designSize: 64,
+    artScale: 1.4,
+  });
+
+  assert.equal(patched.design.shape.size, 42);
+  assert.equal(patched.design.shape.artScale, 1);
+  assert.equal(patched.design.elementOverrides?.socket, undefined);
+});
+
+test("shell designSize resizes shell/lid while keeping socket bounds invariant", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (file) => new Response(readFileSync("public" + file));
+  const models = await loadModels().finally(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  const baseDesign = {
+    ...structuredClone(DEFAULT_DESIGN),
+    shape: { ...DEFAULT_DESIGN.shape, id: "round", size: 40 },
+  };
+  const m1 = createProjectModel({ id: "m1", name: "Round", design: baseDesign });
+  const snap = normalizeSnapshot({
+    design: m1.design,
+    art: null,
+    models: [m1],
+    activeModelId: "m1",
+  });
+  const shellSel = {
+    id: "m1:shell",
+    modelId: "m1",
+    partKey: "shell",
+    semanticType: "structure:shell",
+    matchKey: "structure:shell",
+    label: "Shell",
+    stage: "shell",
+  };
+
+  const resized = applyPropertyWithScope(snap, shellSel, "model", { designSize: 60 });
+  assert.equal(resized.design.shape.size, 60);
+
+  const built40 = buildModel({
+    design: snap.design,
+    art: null,
+    artGeo: null,
+    fonts: new Map(),
+    models,
+    lockedOutline: null,
+    tile: null,
+  });
+  const built60 = buildModel({
+    design: resized.design,
+    art: null,
+    artGeo: null,
+    fonts: new Map(),
+    models,
+    lockedOutline: null,
+    tile: null,
+  });
+
+  const span = (part) => [
+    part.bounds.max[0] - part.bounds.min[0],
+    part.bounds.max[1] - part.bounds.min[1],
+    part.bounds.max[2] - part.bounds.min[2],
+  ];
+  const shell40 = built40.parts.find((p) => p.key === "shell");
+  const shell60 = built60.parts.find((p) => p.key === "shell");
+  const socket40 = built40.parts.find((p) => p.key === "socket");
+  const socket60 = built60.parts.find((p) => p.key === "socket");
+
+  assert.ok(span(shell60)[0] > span(shell40)[0] + 15, "shell width should grow with designSize");
+  for (let axis = 0; axis < 3; axis++) {
+    assert.ok(
+      Math.abs(span(socket60)[axis] - span(socket40)[axis]) < 1e-4,
+      `socket axis ${axis} span must stay invariant`,
+    );
+  }
+});
+
+test("artwork artScale updates design.shape.artScale without altering Depth Mode, shell, lid, or socket", () => {
+  const baseDesign = {
+    ...structuredClone(DEFAULT_DESIGN),
+    shape: { ...DEFAULT_DESIGN.shape, id: "round", size: 42, artScale: 1 },
+    relief: { ...DEFAULT_DESIGN.relief, style: "pop", height: 1.4, step: 0.4, bevel: 0.8 },
+  };
+  const m1 = createProjectModel({
+    id: "m1",
+    name: "Art Test",
+    design: baseDesign,
+    art: makeArtwork(),
+  });
+  const snap = normalizeSnapshot({
+    design: m1.design,
+    art: m1.art,
+    models: [m1],
+    activeModelId: "m1",
+  });
+  const artSel = {
+    id: "m1:art-0-p0",
+    modelId: "m1",
+    partKey: "art-0-p0",
+    semanticType: "artwork:piece",
+    matchKey: "art:vector:star-icon:0",
+    label: "Star",
+    stage: "lid",
+    artRef: { idx: 0, piece: 0 },
+  };
+
+  const patched = applyPropertyWithScope(snap, artSel, "model", { artScale: 1.35 });
+  assert.equal(patched.design.shape.artScale, 1.35);
+  assert.equal(patched.design.shape.size, 42);
+  assert.deepEqual(patched.design.relief, baseDesign.relief);
+  assert.equal(patched.design.elementOverrides?.shell, undefined);
+  assert.equal(patched.design.elementOverrides?.lid, undefined);
+  assert.equal(patched.design.elementOverrides?.socket, undefined);
+});

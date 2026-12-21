@@ -1,23 +1,17 @@
 "use client";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
-  ArrowUpDown,
   Check,
-  EyeOff,
   Layers,
   Link2,
   Maximize2,
-  MoreHorizontal,
   Pipette,
-  RotateCcw,
-  Sparkles,
   Unlink2,
   X,
 } from "lucide-react";
 import type {
   ApplyScope,
   ElementOverride,
-  MaterialProps,
   SelectedElement,
 } from "@/lib/types";
 import type { MatchCounts, PropertyPatch } from "@/lib/matching";
@@ -35,6 +29,9 @@ export interface ContextualToolbarProps {
   paletteColors: string[];
   matchCounts: MatchCounts;
   activeScope: ApplyScope;
+  designSize?: number;
+  artScale?: number;
+  isTraced?: boolean;
   onChangeScope: (s: ApplyScope) => void;
   onPreviewProperty: (patch: PropertyPatch) => void;
   onCommitProperty: (patch: PropertyPatch, scope: ApplyScope) => void;
@@ -44,15 +41,7 @@ export interface ContextualToolbarProps {
   onPointerLeaveToolbar?: () => void;
 }
 
-type ToolTab = "color" | "size" | "material" | "lift" | "more";
-type FinishId = NonNullable<MaterialProps["finish"]>;
-
-const FINISH_PRESETS: Record<FinishId, { label: string; props: MaterialProps }> = {
-  matte: { label: "Matte", props: { finish: "matte", roughness: 0.85, metalness: 0.0, clearcoat: 0.05 } },
-  satin: { label: "Satin", props: { finish: "satin", roughness: 0.45, metalness: 0.05, clearcoat: 0.2 } },
-  glossy: { label: "Glossy", props: { finish: "glossy", roughness: 0.15, metalness: 0.0, clearcoat: 0.85 } },
-  metallic: { label: "Metallic", props: { finish: "metallic", roughness: 0.25, metalness: 0.85, clearcoat: 0.3 } },
-};
+type ToolTab = "color" | "size";
 
 function mergePatch(base: PropertyPatch | null, next: PropertyPatch): PropertyPatch {
   if (next.reset) return { reset: true };
@@ -60,12 +49,6 @@ function mergePatch(base: PropertyPatch | null, next: PropertyPatch): PropertyPa
   const merged: PropertyPatch = { ...base, ...next };
   if (base.material || next.material) {
     merged.material = { ...(base.material ?? {}), ...(next.material ?? {}) };
-  }
-  if (base.rotation || next.rotation) {
-    merged.rotation = { ...(base.rotation ?? {}), ...(next.rotation ?? {}) };
-  }
-  if (base.position || next.position) {
-    merged.position = { ...(base.position ?? {}), ...(next.position ?? {}) };
   }
   if (base.transform || next.transform) {
     merged.transform = { ...(base.transform ?? {}), ...(next.transform ?? {}) };
@@ -137,11 +120,13 @@ export default function ContextualToolbar({
   paletteColors,
   matchCounts,
   activeScope,
+  designSize,
+  artScale,
+  isTraced = false,
   onChangeScope,
   onPreviewProperty,
   onCommitProperty,
   onCancelProperty,
-  onMoreAction,
   onPointerEnterToolbar,
   onPointerLeaveToolbar,
 }: ContextualToolbarProps) {
@@ -153,7 +138,7 @@ export default function ContextualToolbar({
   const [hexDraft, setHexDraft] = useState<string | null>(null);
   const [prevTargetId, setPrevTargetId] = useState(target.id);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [boxSize, setBoxSize] = useState({ w: 360, h: 46 });
+  const [boxSize, setBoxSize] = useState({ w: 240, h: 46 });
 
   if (prevTargetId !== target.id) {
     setPrevTargetId(target.id);
@@ -164,15 +149,19 @@ export default function ContextualToolbar({
     setHexDraft(null);
   }
 
+  const isSocket = target.partKey === "socket";
+  const isShellLike =
+    target.partKey === "shell" ||
+    target.partKey === "lid" ||
+    target.partKey === "skirt";
+  const isArtLike = Boolean(target.artRef) || target.partKey.startsWith("art-");
   const hasMultiMatch = matchCounts.model > 1 || matchCounts.allModels > 1;
   const currentColor = override?.color ?? target.color ?? "#f472b6";
-  const currentMat = override?.material ?? target.material ?? {};
   const tr = override?.transform ?? {};
   const uniformScale = tr.scale ?? 1;
   const sx = tr.scaleX ?? uniformScale;
   const sy = tr.scaleY ?? uniformScale;
   const sz = tr.scaleZ ?? uniformScale;
-  const lift = override?.lift ?? 0;
 
   useLayoutEffect(() => {
     const el = toolbarRef.current;
@@ -227,25 +216,6 @@ export default function ContextualToolbar({
     setScopeChosenForEdit(false);
   };
 
-  const handleMore = (action: "hide" | "reset") => {
-    if (onMoreAction) {
-      onMoreAction(action);
-      setOpenTab(null);
-      return;
-    }
-    const patch: PropertyPatch = action === "hide" ? { hide: true } : { reset: true };
-    if (hasMultiMatch) {
-      const next = mergePatch(pendingPatch, patch);
-      setPendingPatch(next);
-      onPreviewProperty(next);
-      setShowScopePopover(true);
-    } else {
-      onCommitProperty(patch, "element");
-      setOpenTab(null);
-    }
-  };
-
-  // Intelligent positioning within viewportSize without covering the selected object
   const pad = 12;
   const clearance = 44;
   const preferAbove = anchor.y - clearance - boxSize.h >= pad;
@@ -281,6 +251,9 @@ export default function ContextualToolbar({
         ? `Model (${matchCounts.model})`
         : "1";
 
+  const shellSize = designSize ?? 42;
+  const artPct = Math.round((artScale ?? 1) * 100);
+
   return (
     <div
       ref={toolbarRef}
@@ -296,7 +269,6 @@ export default function ContextualToolbar({
     >
       {/* Main floating pill */}
       <div className="pop-in flex items-center gap-1 rounded-xl border border-line bg-panel/95 px-2 py-1.5 text-ink shadow-soft backdrop-blur-md">
-        {/* Element badge */}
         <span
           title={`${target.label} (${target.semanticType})`}
           className="max-w-[110px] truncate rounded-lg bg-sunk px-2 py-1 text-[11px] font-bold text-ink-2"
@@ -309,7 +281,7 @@ export default function ContextualToolbar({
         {/* Color */}
         <button
           type="button"
-          title="Color (preserves material)"
+          title="Color"
           onClick={() => setOpenTab(openTab === "color" ? null : "color")}
           className={cx(
             "flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition",
@@ -323,60 +295,21 @@ export default function ContextualToolbar({
           <span>Color</span>
         </button>
 
-        {/* Size */}
-        <button
-          type="button"
-          title="Size & Scale"
-          onClick={() => setOpenTab(openTab === "size" ? null : "size")}
-          className={cx(
-            "flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition",
-            openTab === "size" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink",
-          )}
-        >
-          <Maximize2 className="size-3.5" />
-          <span>Size</span>
-        </button>
-
-        {/* Material */}
-        <button
-          type="button"
-          title="Material finish & surface"
-          onClick={() => setOpenTab(openTab === "material" ? null : "material")}
-          className={cx(
-            "flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition",
-            openTab === "material" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink",
-          )}
-        >
-          <Sparkles className="size-3.5" />
-          <span>Material</span>
-        </button>
-
-        {/* Lift */}
-        <button
-          type="button"
-          title="Lift / Height (mm)"
-          onClick={() => setOpenTab(openTab === "lift" ? null : "lift")}
-          className={cx(
-            "flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition",
-            openTab === "lift" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink",
-          )}
-        >
-          <ArrowUpDown className="size-3.5" />
-          <span>Lift</span>
-        </button>
-
-        {/* More */}
-        <button
-          type="button"
-          title="More options (Clearcoat, Opacity, Reset, Hide)"
-          onClick={() => setOpenTab(openTab === "more" ? null : "more")}
-          className={cx(
-            "grid size-7 place-items-center rounded-lg transition",
-            openTab === "more" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink",
-          )}
-        >
-          <MoreHorizontal className="size-4" />
-        </button>
+        {/* Size (hidden for socket so switch pocket dimensions remain fixed) */}
+        {!isSocket && (
+          <button
+            type="button"
+            title="Size"
+            onClick={() => setOpenTab(openTab === "size" ? null : "size")}
+            className={cx(
+              "flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold transition",
+              openTab === "size" ? "bg-accent-soft text-accent" : "text-ink-2 hover:bg-sunk hover:text-ink",
+            )}
+          >
+            <Maximize2 className="size-3.5" />
+            <span>Size</span>
+          </button>
+        )}
 
         {/* Scope switcher & Apply/Cancel when multi-match */}
         {hasMultiMatch && (
@@ -422,7 +355,7 @@ export default function ContextualToolbar({
         )}
       </div>
 
-      {/* Sub-popover for active tool tab */}
+      {/* Sub-popover for Color or Size */}
       {openTab && (
         <div
           className={cx(
@@ -497,228 +430,136 @@ export default function ContextualToolbar({
             </div>
           )}
 
-          {openTab === "size" && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11.5px] font-bold text-ink">Size &amp; Scale</span>
-                <button
-                  type="button"
-                  title={proportional ? "Proportional scaling locked" : "Independent X/Y/Z scaling"}
-                  onClick={() => setProportional((p) => !p)}
-                  className={cx(
-                    "flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition",
-                    proportional
-                      ? "border-accent/50 bg-accent-soft text-accent"
-                      : "border-line bg-sunk text-ink-2",
-                  )}
-                >
-                  {proportional ? <Link2 className="size-3" /> : <Unlink2 className="size-3" />}
-                  <span>{proportional ? "Uniform" : "Free"}</span>
-                </button>
-              </div>
-
-              {proportional ? (
+          {openTab === "size" && !isSocket && (
+            <div className="space-y-3">
+              {isShellLike ? (
                 <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11.5px] font-bold text-ink">Clicker Size</span>
+                    <span className="font-mono text-[10.5px] text-muted">{shellSize.toFixed(1)} mm</span>
+                  </div>
                   <div className="flex items-center gap-2">
                     <input
                       type="range"
-                      min={0.25}
-                      max={2.5}
-                      step={0.05}
-                      value={uniformScale}
-                      onChange={(e) => emitEdit({ scale: Number(e.target.value) }, false)}
+                      min={28}
+                      max={90}
+                      step={0.5}
+                      value={shellSize}
+                      onChange={(e) => emitEdit({ designSize: Number(e.target.value) } as PropertyPatch, false)}
                       onPointerUp={commitSingleDrag}
                       className="range flex-1"
                     />
                     <NumInput
-                      label="×"
-                      value={uniformScale}
-                      step={0.05}
-                      min={0.1}
-                      max={5}
-                      onChange={(v) => emitEdit({ scale: v }, true)}
+                      label="mm"
+                      value={shellSize}
+                      step={0.5}
+                      min={28}
+                      max={90}
+                      onChange={(v) => emitEdit({ designSize: v } as PropertyPatch, true)}
                     />
                   </div>
-                  {dims && (
-                    <div className="flex justify-between rounded-lg bg-sunk/70 px-2 py-1 font-mono text-[10.5px] text-muted">
-                      <span>W {dims.w.toFixed(1)}</span>
-                      <span>D {dims.d.toFixed(1)}</span>
-                      <span>H {dims.h.toFixed(1)} mm</span>
-                    </div>
-                  )}
                 </div>
               ) : (
-                <div className="grid grid-cols-3 gap-1.5">
-                  <NumInput
-                    label="X"
-                    value={sx}
-                    step={0.05}
-                    min={0.1}
-                    max={5}
-                    onChange={(v) => emitEdit({ scale: { x: v, y: sy, z: sz } }, true)}
-                  />
-                  <NumInput
-                    label="Y"
-                    value={sy}
-                    step={0.05}
-                    min={0.1}
-                    max={5}
-                    onChange={(v) => emitEdit({ scale: { x: sx, y: v, z: sz } }, true)}
-                  />
-                  <NumInput
-                    label="Z"
-                    value={sz}
-                    step={0.05}
-                    min={0.1}
-                    max={5}
-                    onChange={(v) => emitEdit({ scale: { x: sx, y: sy, z: v } }, true)}
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {openTab === "material" && (
-            <div className="space-y-3">
-              <div>
-                <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-bold text-ink">
-                  <Sparkles className="size-3.5 text-accent" />
-                  <span>Material finish</span>
-                </div>
-                <div className="grid grid-cols-4 gap-1 rounded-lg bg-sunk p-1">
-                  {(Object.keys(FINISH_PRESETS) as FinishId[]).map((fid) => {
-                    const active = currentMat.finish === fid;
-                    return (
+                <>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11.5px] font-bold text-ink">Size &amp; Scale</span>
                       <button
-                        key={fid}
                         type="button"
-                        onClick={() => emitEdit({ material: FINISH_PRESETS[fid].props }, true)}
+                        title={proportional ? "Proportional scaling locked" : "Independent X/Y/Z scaling"}
+                        onClick={() => setProportional((p) => !p)}
                         className={cx(
-                          "rounded-md py-1 text-[10.5px] font-semibold transition",
-                          active ? "bg-panel text-ink shadow-sm" : "text-muted hover:text-ink",
+                          "flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition",
+                          proportional
+                            ? "border-accent/50 bg-accent-soft text-accent"
+                            : "border-line bg-sunk text-ink-2",
                         )}
                       >
-                        {FINISH_PRESETS[fid].label}
+                        {proportional ? <Link2 className="size-3" /> : <Unlink2 className="size-3" />}
+                        <span>{proportional ? "Uniform" : "Free"}</span>
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
+                    </div>
 
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-ink-2">
-                  <span>Roughness</span>
-                  <span className="font-mono">{(currentMat.roughness ?? 0.5).toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={currentMat.roughness ?? 0.5}
-                  onChange={(e) => emitEdit({ material: { roughness: Number(e.target.value) } }, false)}
-                  onPointerUp={commitSingleDrag}
-                  className="range"
-                />
-                <div className="flex items-center justify-between text-[11px] text-ink-2">
-                  <span>Metalness</span>
-                  <span className="font-mono">{(currentMat.metalness ?? 0).toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={currentMat.metalness ?? 0}
-                  onChange={(e) => emitEdit({ material: { metalness: Number(e.target.value) } }, false)}
-                  onPointerUp={commitSingleDrag}
-                  className="range"
-                />
-              </div>
-            </div>
-          )}
+                    {proportional ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="range"
+                            min={0.4}
+                            max={2.0}
+                            step={0.05}
+                            value={uniformScale}
+                            onChange={(e) => emitEdit({ scale: Number(e.target.value) }, false)}
+                            onPointerUp={commitSingleDrag}
+                            className="range flex-1"
+                          />
+                          <NumInput
+                            label="×"
+                            value={uniformScale}
+                            step={0.05}
+                            min={0.2}
+                            max={3}
+                            onChange={(v) => emitEdit({ scale: v }, true)}
+                          />
+                        </div>
+                        {dims && (
+                          <div className="flex justify-between rounded-lg bg-sunk/70 px-2 py-1 font-mono text-[10.5px] text-muted">
+                            <span>W {dims.w.toFixed(1)}</span>
+                            <span>D {dims.d.toFixed(1)}</span>
+                            <span>H {dims.h.toFixed(1)} mm</span>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-3 gap-1.5">
+                        <NumInput
+                          label="X"
+                          value={sx}
+                          step={0.05}
+                          min={0.2}
+                          max={3}
+                          onChange={(v) => emitEdit({ scale: { x: v, y: sy, z: sz } }, true)}
+                        />
+                        <NumInput
+                          label="Y"
+                          value={sy}
+                          step={0.05}
+                          min={0.2}
+                          max={3}
+                          onChange={(v) => emitEdit({ scale: { x: sx, y: v, z: sz } }, true)}
+                        />
+                        <NumInput
+                          label="Z"
+                          value={sz}
+                          step={0.05}
+                          min={0.2}
+                          max={3}
+                          onChange={(v) => emitEdit({ scale: { x: sx, y: sy, z: v } }, true)}
+                        />
+                      </div>
+                    )}
+                  </div>
 
-          {openTab === "lift" && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-[11.5px] font-bold text-ink">
-                <span>Lift / Height</span>
-                <span className="font-mono text-[10.5px] text-muted">{lift.toFixed(1)} mm</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="range"
-                  min={-2}
-                  max={5}
-                  step={0.1}
-                  value={lift}
-                  onChange={(e) => emitEdit({ lift: Number(e.target.value) }, false)}
-                  onPointerUp={commitSingleDrag}
-                  className="range flex-1"
-                />
-                <NumInput
-                  label="Z"
-                  value={lift}
-                  step={0.1}
-                  min={-2}
-                  max={5}
-                  unit="mm"
-                  onChange={(v) => emitEdit({ lift: v }, true)}
-                />
-              </div>
-            </div>
-          )}
-
-          {openTab === "more" && (
-            <div className="space-y-3">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[11px] text-ink-2">
-                  <span>Clearcoat</span>
-                  <span className="font-mono">{(currentMat.clearcoat ?? 0.15).toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.05}
-                  value={currentMat.clearcoat ?? 0.15}
-                  onChange={(e) => emitEdit({ material: { clearcoat: Number(e.target.value) } }, false)}
-                  onPointerUp={commitSingleDrag}
-                  className="range"
-                />
-                <div className="flex items-center justify-between text-[11px] text-ink-2">
-                  <span>Opacity</span>
-                  <span className="font-mono">{(currentMat.opacity ?? 1).toFixed(2)}</span>
-                </div>
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={currentMat.opacity ?? 1}
-                  onChange={(e) => emitEdit({ material: { opacity: Number(e.target.value) } }, false)}
-                  onPointerUp={commitSingleDrag}
-                  className="range"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
-                <button
-                  type="button"
-                  onClick={() => handleMore("reset")}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sunk px-2.5 py-1.5 text-[11px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
-                >
-                  <RotateCcw className="size-3.5" />
-                  <span>Reset</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleMore("hide")}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-red-500/15 px-2.5 py-1.5 text-[11px] font-bold text-red-400 transition hover:bg-red-500/25"
-                >
-                  <EyeOff className="size-3.5" />
-                  <span>Hide</span>
-                </button>
-              </div>
+                  {isArtLike && !isTraced && artScale !== undefined && (
+                    <div className="space-y-1.5 border-t border-line pt-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-ink-2">
+                        <span>Artwork size</span>
+                        <span className="font-mono">{artPct}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.0}
+                        step={0.05}
+                        value={artScale}
+                        onChange={(e) => emitEdit({ artScale: Number(e.target.value) } as PropertyPatch, false)}
+                        onPointerUp={commitSingleDrag}
+                        className="range"
+                      />
+                    </div>
+                  )}
+                </>
+              )}
             </div>
           )}
         </div>

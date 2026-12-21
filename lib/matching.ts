@@ -21,6 +21,8 @@ export interface PropertyPatch {
   color?: string;
   material?: Partial<MaterialProps>;
   size?: number;
+  designSize?: number;
+  artScale?: number;
   scale?: number | { x?: number; y?: number; z?: number };
   rotation?: { x?: number; y?: number; z?: number };
   position?: { x?: number; y?: number; z?: number };
@@ -309,6 +311,17 @@ function applyPatchToModel(
   let design = model.design;
   let art = model.art;
 
+  if (!patch.reset && (patch.designSize !== undefined || patch.artScale !== undefined)) {
+    design = {
+      ...design,
+      shape: {
+        ...design.shape,
+        ...(patch.designSize !== undefined ? { size: patch.designSize } : {}),
+        ...(patch.artScale !== undefined ? { artScale: patch.artScale } : {}),
+      },
+    };
+  }
+
   const setOverride = (key: string) => {
     const curOverrides = design.elementOverrides ?? {};
     const updated = applyPatchToOverride(curOverrides[key], patch);
@@ -406,6 +419,16 @@ export function applyPropertyWithScope<T extends ProjectSnapshot>(
   const norm = normalizeSnapshot(snapshot);
   if (!selected) return norm;
 
+  const effectivePatch: PropertyPatch =
+    selected.partKey === "socket"
+      ? {
+          color: patch.color,
+          material: patch.material,
+          hide: patch.hide,
+          reset: patch.reset,
+        }
+      : patch;
+
   const effectiveScope: ApplyScope = hasSafeSemanticKey(selected) ? scope : "element";
   const sourceModel =
     norm.models.find((m) => m.id === selected.modelId) ??
@@ -414,7 +437,7 @@ export function applyPropertyWithScope<T extends ProjectSnapshot>(
 
   if (effectiveScope !== "all-models") {
     return updateModelInSnapshot(norm, sourceModel.id, (m) =>
-      applyPatchToModel(m, sourceModel, selected, effectiveScope, patch),
+      applyPatchToModel(m, sourceModel, selected, effectiveScope, effectivePatch),
     );
   }
 
@@ -422,7 +445,7 @@ export function applyPropertyWithScope<T extends ProjectSnapshot>(
   for (const m of norm.models) {
     if (!modelMatchesSelected(m, sourceModel, selected)) continue;
     next = updateModelInSnapshot(next, m.id, (cur) =>
-      applyPatchToModel(cur, sourceModel, selected, "all-models", patch),
+      applyPatchToModel(cur, sourceModel, selected, "all-models", effectivePatch),
     );
   }
   return next;

@@ -130,8 +130,9 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
   const tool = p.key.startsWith("sculpt-") ? "colors" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
 
-  const tr = override?.transform;
-  const lift = override?.lift ?? 0;
+  const allowTransform = p.key !== "socket";
+  const tr = allowTransform ? override?.transform : undefined;
+  const lift = allowTransform ? (override?.lift ?? 0) : 0;
   const hasPos = Boolean(tr && (tr.posX || tr.posY || tr.posZ)) || lift !== 0;
   const hasRot = Boolean(tr && (tr.rotX || tr.rotY || tr.rotZ));
   const sx = (tr?.scale ?? 1) * (tr?.scaleX ?? 1);
@@ -410,8 +411,8 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
     if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : 0;
   });
 
-  const activeTarget = play ? null : (selectedElement ?? hoveredElement);
-  const isHoverTarget = !selectedElement && !!hoveredElement;
+  const activeTarget = play ? null : (selectedElement ?? null);
+  const isHoverTarget = false;
 
   return (
     <>

@@ -75,7 +75,6 @@ export function SilhouettePanel({ d, set, art, model }: PanelProps) {
           ))}
         </div>
         <Btn variant="outline" className="w-full" onClick={() => setMore(!more)}>{more ? "Fewer shapes" : `Browse all ${ALL_SHAPES.length} shapes…`}</Btn>
-        <Slider label="Size" unit="mm" min={28} max={90} step={0.5} def={D0.shape.size} value={s.size} onChange={(v) => up({ size: v })} tip="Longest side of the clicker. If a shape is too small for the switch it grows by itself (see Fit → Auto-grow)." />
         {model && model.grown > 1.001 && (
           <div className="flex items-center gap-2 rounded-xl border border-mint/30 bg-mint/10 px-3 py-2 text-xs text-ink-2">
             <Sparkles className="size-4 shrink-0 text-mint" />
@@ -141,7 +140,6 @@ export function ArtPlacementPanel({ d, set, art, model }: PanelProps) {
       </Section>
       {art && !traced && (
         <Section title="Artwork placement">
-          <Slider label="Artwork size" min={0.2} max={1.6} step={0.01} value={s.artScale} onChange={(v) => up({ artScale: v })} format={(v) => `${Math.round(v * 100)}%`} />
           <Slider label="Left / right" unit="mm" min={-30} max={30} step={0.1} value={s.artX} onChange={(v) => up({ artX: v })} />
           <Slider label="Down / up" unit="mm" min={-30} max={30} step={0.1} value={s.artY} onChange={(v) => up({ artY: v })} />
           <Slider label="Turn" unit="°" min={-180} max={180} value={s.artRot} onChange={(v) => up({ artRot: v })} />
