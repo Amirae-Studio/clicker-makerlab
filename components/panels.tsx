@@ -6,7 +6,7 @@ import { ALL_SHAPES, MAIN_SHAPES, shapeIconD, type ShapeId } from "@/lib/shapes"
 import { TEXTURES, texture, type Texture } from "@/lib/shell";
 import { toSvgD } from "@/lib/geom";
 import { ALL_FONTS } from "@/lib/fonts";
-import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
+import type { Design, TextItem, ReliefStyle, Artwork, ProjectModel } from "@/lib/types";
 import { uid, DEFAULT_DESIGN as D0, FIT_PRESETS, STARTER_GAP } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
@@ -631,10 +631,60 @@ export function TolerancePanel({ d, set, model }: PanelProps) {
 }
 
 /* ---------------- Project ---------------- */
-export function ProjectPanel({ d, model, onSave, onLoad, onStl, name, setName }: PanelProps & { onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
+export function ProjectPanel({
+  d, model, onSave, onLoad, onStl, name, setName,
+  models, activeModelId, onSwitchModel, onAddModel, onDuplicateModel, onDeleteModel,
+}: PanelProps & {
+  onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void;
+  models?: ProjectModel[]; activeModelId?: string;
+  onSwitchModel?: (id: string) => void; onAddModel?: () => void;
+  onDuplicateModel?: (id: string) => void; onDeleteModel?: (id: string) => void;
+}) {
   const cols = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
   return (
     <>
+      {models && models.length > 0 && (
+        <Section
+          title="Models in project"
+          hint="Switch between clickers or add more to the same project."
+          action={onAddModel && <Btn variant="primary" onClick={onAddModel}><Plus className="size-4" />Add</Btn>}
+        >
+          <div className="space-y-1.5">
+            {models.map((m) => {
+              const active = m.id === activeModelId;
+              const subtitle = m.design.starter ? STARTERS[m.design.starter].name : m.art ? m.art.name : "Custom";
+              return (
+                <div
+                  key={m.id}
+                  className={cx(
+                    "flex items-center gap-1.5 rounded-xl border-[1.5px] px-2.5 py-2 transition",
+                    active ? "border-accent bg-accent-soft" : "border-line bg-panel hover:border-line-2",
+                  )}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSwitchModel?.(m.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="truncate text-[13px] font-bold text-ink">{m.name}</div>
+                    <div className="truncate text-[10.5px] text-muted">{subtitle}</div>
+                  </button>
+                  {onDuplicateModel && (
+                    <Btn variant="ghost" className="!h-7 !px-2" title="Duplicate model" onClick={() => onDuplicateModel(m.id)}>
+                      <Copy className="size-3.5" />
+                    </Btn>
+                  )}
+                  {onDeleteModel && models.length > 1 && (
+                    <Btn variant="ghost" className="!h-7 !px-2" title="Delete model" onClick={() => onDeleteModel(m.id)}>
+                      <Trash2 className="size-3.5 text-red-500" />
+                    </Btn>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Section>
+      )}
       <Section title="Project">
         <div><Label>Name</Label><input value={name} onChange={(e) => setName(e.target.value)} className="mt-2 w-full rounded-xl border border-line bg-panel px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-accent/40" /></div>
         <div className="grid grid-cols-2 gap-2">

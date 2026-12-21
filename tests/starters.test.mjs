@@ -183,7 +183,7 @@ function variant(id, options) {
   assert.deepEqual(saved.sculpt, d.sculpt);
   const m = build(saved);
   assert.deepEqual(m.warnings, []);
-  const part = name => m.parts.find(p => p.key === "sculpt-" + name);
+  const part = name => m.parts.find(p => p.key === "sculpt-" + name || p.key.startsWith("sculpt-" + name + "-"));
   for (const p of m.parts) {
     if (!p.key.startsWith("sculpt-")) continue;
     checkEdges(p);
@@ -202,7 +202,10 @@ test("paw pads clear the fixed claws and toe beans", () => {
   const dog = variant("paw", { animal: "Dog", pad: "Round" });
   assert.equal(bear.part("claws").stage, "shell");
   assert.equal(dog.part("claws"), undefined);
-  assert.ok(bear.part("toes").geo.attributes.position.count > dog.part("toes").geo.attributes.position.count);
+  const toeCount = r => r.m.parts
+    .filter(p => p.key === "sculpt-toes" || p.key.startsWith("sculpt-toes-"))
+    .reduce((sum, p) => sum + p.geo.attributes.position.count, 0);
+  assert.ok(toeCount(bear) > toeCount(dog));
 });
 
 test("biscuit filling and the frying pan stay on the base", () => {

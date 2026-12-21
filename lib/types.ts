@@ -23,9 +23,68 @@ export const BASE_TRACE: TraceOpts = {
   smoothing: 1, precision: 2, alphaThreshold: 128, stacking: "stacked", seed: 7,
 };
 
+export interface MaterialProps {
+  roughness?: number;
+  metalness?: number;
+  clearcoat?: number;
+  opacity?: number;
+  finish?: "matte" | "satin" | "glossy" | "metallic";
+}
+
+export interface ElementTransform {
+  scale?: number;
+  scaleX?: number;
+  scaleY?: number;
+  scaleZ?: number;
+  rotX?: number;
+  rotY?: number;
+  rotZ?: number;
+  posX?: number;
+  posY?: number;
+  posZ?: number;
+}
+
+export interface ElementOverride {
+  color?: string;
+  material?: MaterialProps;
+  transform?: ElementTransform;
+  lift?: number;
+  hide?: boolean;
+}
+
+export type ApplyScope = "element" | "model" | "all-models";
+
+export interface SelectedElement {
+  id: string;
+  modelId: string;
+  partKey: string;
+  semanticType: string;
+  matchKey: string;
+  label: string;
+  stage: "shell" | "lid" | "cap" | "switch";
+  color?: string;
+  material?: MaterialProps;
+  bounds?: {
+    min: [number, number, number];
+    max: [number, number, number];
+    center: [number, number, number];
+  };
+  artRef?: { idx: number; piece: number };
+  textId?: string;
+}
+
 export interface Swatch { r: number; g: number; b: number; count: number }
 export type Tracer = "custom" | "vtracer";
-export interface PieceEdit { idx: number; x: number; y: number; color?: string; lift?: number; hide?: boolean }
+export interface PieceEdit {
+  idx: number;
+  x: number;
+  y: number;
+  color?: string;
+  lift?: number;
+  hide?: boolean;
+  material?: MaterialProps;
+  transform?: ElementTransform;
+}
 
 export interface Artwork {
   name: string;
@@ -58,6 +117,8 @@ export interface TextItem {
   halo: number; haloColor: string;
   surface: "lid" | "underside";
   curve: number; // arc bend in degrees (0 = straight)
+  material?: MaterialProps;
+  transform?: ElementTransform;
 }
 
 export type Mechanism = "dome" | "stem";
@@ -89,6 +150,21 @@ export interface Design {
   under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
   fit: { travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
   bed: string;
+  elementOverrides?: Record<string, ElementOverride>;
+}
+
+export interface ProjectModel {
+  id: string;
+  name: string;
+  design: Design;
+  art: Artwork | null;
+}
+
+export interface ProjectSnapshot {
+  design: Design;
+  art: Artwork | null;
+  models?: ProjectModel[];
+  activeModelId?: string;
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
@@ -139,6 +215,9 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.spots = Math.round(Math.max(0, Math.min(20, d.sculpt.spots)));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(24, d.sculpt.sprinkles)));
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
+  if (j.elementOverrides && typeof j.elementOverrides === "object") {
+    d.elementOverrides = { ...j.elementOverrides };
+  }
   return d;
 }
 

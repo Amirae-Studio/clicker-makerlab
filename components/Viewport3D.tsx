@@ -1,14 +1,32 @@
 "use client";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls, ContactShadows } from "@react-three/drei";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Starter } from "@/lib/starters";
 import type { Model, Part, Stage } from "@/lib/build";
+import type { ElementOverride, SelectedElement } from "@/lib/types";
 import { pressDepth } from "@/lib/press";
 import { PlayControls, type ActivePress } from "./PlayControls";
 
 export interface ViewOpts { exploded: boolean; slice: boolean; bed: { w: number; d: number }; plate: string; dark: boolean }
+
+export interface ContextualOverlayContext {
+  target: SelectedElement;
+  anchor: { x: number; y: number };
+  viewportSize: { w: number; h: number };
+  isHover: boolean;
+}
+
+type PartMeta = Part & {
+  semanticType?: string;
+  componentGroup?: string;
+  instanceId?: string;
+  matchKey?: string;
+  bounds?: { min: [number, number, number]; max: [number, number, number]; center: [number, number, number] };
+  artRef?: { idx: number; piece: number };
+  textId?: string;
+};
 
 type DragApi = {
   selected: string | null;
@@ -56,31 +74,143 @@ const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "c
 
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen }: { p: Part; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void }) {
+function getPartBounds(p: PartMeta): SelectedElement["bounds"] {
+  if (p.bounds) return p.bounds;
+  if (!p.geo.boundingBox) p.geo.computeBoundingBox();
+  const bb = p.geo.boundingBox;
+  if (!bb) return undefined;
+  return {
+    min: [bb.min.x, bb.min.y, bb.min.z],
+    max: [bb.max.x, bb.max.y, bb.max.z],
+    center: [(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2],
+  };
+}
+
+function toSelectedElement(p: PartMeta, modelId: string, override?: ElementOverride): SelectedElement {
+  const ak = artKey(p.key);
+  const tid = textId(p.key);
+  const fallbackSemantic = ak
+    ? "artwork"
+    : tid
+      ? "text"
+      : p.key.startsWith("sculpt-")
+        ? `sculpt:${p.key.replace(/^sculpt-/, "").replace(/-\d+$/, "")}`
+        : p.key;
+  const semanticType = p.semanticType || fallbackSemantic;
+  const matchKey = p.matchKey || (ak ? `art-${ak.idx}` : tid ? "text-lid" : semanticType);
+  return {
+    id: `${modelId}:${p.key}`,
+    modelId,
+    partKey: p.key,
+    semanticType,
+    matchKey,
+    label: p.name || p.key,
+    stage: p.stage,
+    color: override?.color ?? p.color,
+    material: override?.material,
+    bounds: getPartBounds(p),
+    artRef: p.artRef ?? (ak && ak.piece !== undefined ? { idx: ak.idx, piece: ak.piece } : undefined),
+    textId: p.textId ?? (tid || undefined),
+  };
+}
+
+function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, override, isSelectedElement, isHoveredElement, onHoverStart, onHoverEnd, onSelectPart, play = false }: {
+  p: PartMeta; clip: THREE.Plane[]; api?: DragApi; picked?: Picked;
+  onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void;
+  frame?: boolean; onOpen?: (tab: string) => void;
+  override?: ElementOverride; isSelectedElement?: boolean; isHoveredElement?: boolean;
+  onHoverStart?: (p: PartMeta) => void; onHoverEnd?: (key: string) => void;
+  onSelectPart?: (p: PartMeta) => void; play?: boolean;
+}) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
-  const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
+  const sel = isSelectedElement || (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
   const tool = p.key.startsWith("sculpt-") ? "colors" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
-  return (
-    <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
+
+  const tr = override?.transform;
+  const lift = override?.lift ?? 0;
+  const hasPos = Boolean(tr && (tr.posX || tr.posY || tr.posZ)) || lift !== 0;
+  const hasRot = Boolean(tr && (tr.rotX || tr.rotY || tr.rotZ));
+  const sx = (tr?.scale ?? 1) * (tr?.scaleX ?? 1);
+  const sy = (tr?.scale ?? 1) * (tr?.scaleY ?? 1);
+  const sz = (tr?.scale ?? 1) * (tr?.scaleZ ?? 1);
+  const hasScale = sx !== 1 || sy !== 1 || sz !== 1;
+  const bounds = useMemo(() => (hasRot || hasScale ? getPartBounds(p) : undefined), [p, hasRot, hasScale]);
+  const cx = bounds?.center[0] ?? 0;
+  const cy = bounds?.center[1] ?? 0;
+  const cz = bounds?.center[2] ?? 0;
+
+  const mat = override?.material;
+  const color = override?.color ?? p.color;
+  const roughness = mat?.roughness ?? (p.key === "sculpt-face" ? 0.27 : p.stage === "switch" ? 0.35 : 0.5);
+  const metalness = mat?.metalness ?? (p.key === "sw-pins" ? 0.8 : 0);
+  const clearcoat = mat?.clearcoat ?? (p.key === "sculpt-face" ? 0.55 : p.stage === "switch" ? 0.3 : 0.15);
+  const opacity = mat?.opacity ?? 1;
+
+  const meshEl = (
+    <mesh geometry={p.geo} visible={!override?.hide} castShadow receiveShadow userData={{ frame }}
       position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
       onPointerDown={tid ? (e) => { e.stopPropagation(); api!.start(tid, e); } : undefined}
       onPointerMove={tid ? (e) => api!.move(e) : undefined}
       onPointerUp={tid ? (e) => api!.end(e) : undefined}
-      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); }
-        : opens ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onOpen!(opens); } : undefined}
-      onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }
-        : opens ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
-      onPointerOut={tid || ci !== null || opens ? () => { document.body.style.cursor = ""; } : undefined}>
+      onClick={play ? undefined : (e) => {
+        if (e.delta > 4) return;
+        e.stopPropagation();
+        onSelectPart?.(p);
+        if (ak && onPick) {
+          const n = e.nativeEvent;
+          onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone());
+        } else if (opens) {
+          onOpen!(opens);
+        }
+      }}
+      onPointerOver={play ? undefined : (e) => {
+        e.stopPropagation();
+        onHoverStart?.(p);
+        document.body.style.cursor = tid ? "grab" : "pointer";
+      }}
+      onPointerOut={play ? undefined : (e) => {
+        e.stopPropagation();
+        onHoverEnd?.(p.key);
+        document.body.style.cursor = "";
+      }}>
       <meshPhysicalMaterial
-        key={clip.length} color={p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-        emissive={sel ? "#d6336c" : "#000000"} emissiveIntensity={sel ? 0.18 : 0}
-        clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
+        key={`${clip.length}-${opacity < 1 ? "t" : "o"}`}
+        color={color}
+        roughness={roughness}
+        metalness={metalness}
+        emissive={sel ? "#d6336c" : isHoveredElement ? "#f06595" : "#000000"}
+        emissiveIntensity={sel ? 0.18 : isHoveredElement ? 0.08 : 0}
+        clearcoat={clearcoat}
+        clearcoatRoughness={p.key === "sculpt-face" ? 0.3 : 0.6}
+        opacity={opacity}
+        transparent={opacity < 1}
+        side={THREE.DoubleSide}
+        clippingPlanes={clip}
+        clipShadows
       />
     </mesh>
+  );
+
+  if (!hasPos && !hasRot && !hasScale) return meshEl;
+
+  return (
+    <group position={[tr?.posX ?? 0, tr?.posY ?? 0, (tr?.posZ ?? 0) + lift]}>
+      <group
+        position={[cx, cy, cz]}
+        rotation={[
+          THREE.MathUtils.degToRad(tr?.rotX ?? 0),
+          THREE.MathUtils.degToRad(tr?.rotY ?? 0),
+          THREE.MathUtils.degToRad(tr?.rotZ ?? 0),
+        ]}
+        scale={[sx, sy, sz]}
+      >
+        <group position={[-cx, -cy, -cz]}>{meshEl}</group>
+      </group>
+    </group>
   );
 }
 
@@ -131,9 +261,94 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
   };
 }
 
-function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { press: React.RefObject<ActivePress | null> }) {
+function OverlayProjector({
+  target,
+  isHover,
+  elementOverrides,
+  shellRef,
+  capRef,
+  lidRef,
+  rootRef,
+  onOverlayChange,
+}: {
+  target: SelectedElement | null;
+  isHover: boolean;
+  elementOverrides?: Record<string, ElementOverride>;
+  shellRef: React.RefObject<THREE.Group | null>;
+  capRef: React.RefObject<THREE.Group | null>;
+  lidRef: React.RefObject<THREE.Group | null>;
+  rootRef: React.RefObject<THREE.Group | null>;
+  onOverlayChange: (ctx: ContextualOverlayContext | null) => void;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const vec = useMemo(() => new THREE.Vector3(), []);
+  const last = useRef<{ id: string; isHover: boolean; x: number; y: number; w: number; h: number } | null>(null);
+
+  useEffect(() => {
+    if (!target) {
+      if (last.current !== null) {
+        last.current = null;
+        onOverlayChange(null);
+      }
+    }
+  }, [target, onOverlayChange]);
+
+  useFrame(() => {
+    if (!target) return;
+    const group =
+      target.stage === "lid"
+        ? lidRef.current
+        : target.stage === "cap"
+          ? capRef.current
+          : shellRef.current ?? rootRef.current;
+    if (!group) return;
+
+    const c = target.bounds?.center ?? [0, 0, 0];
+    const ov = elementOverrides?.[target.partKey];
+    const tr = ov?.transform;
+    vec.set(
+      c[0] + (tr?.posX ?? 0),
+      c[1] + (tr?.posY ?? 0),
+      c[2] + (tr?.posZ ?? 0) + (ov?.lift ?? 0),
+    );
+    group.localToWorld(vec);
+    vec.project(camera);
+
+    const x = (vec.x * 0.5 + 0.5) * size.width;
+    const y = (-vec.y * 0.5 + 0.5) * size.height;
+    const w = size.width;
+    const h = size.height;
+
+    const prev = last.current;
+    if (
+      prev &&
+      prev.id === target.id &&
+      prev.isHover === isHover &&
+      Math.abs(prev.x - x) <= 0.75 &&
+      Math.abs(prev.y - y) <= 0.75 &&
+      prev.w === w &&
+      prev.h === h
+    ) {
+      return;
+    }
+
+    last.current = { id: target.id, isHover, x, y, w, h };
+    onOverlayChange({ target, anchor: { x, y }, viewportSize: { w, h }, isHover });
+  });
+
+  return null;
+}
+
+function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press, modelId = "default", elementOverrides, selectedElement, hoveredElement, onHoverStart, onHoverEnd, onSelectElement, onOverlayChange }: Props & {
+  press: React.RefObject<ActivePress | null>;
+  hoveredElement: SelectedElement | null;
+  onHoverStart: (p: PartMeta) => void;
+  onHoverEnd: (key: string) => void;
+  onOverlayChange: (ctx: ContextualOverlayContext | null) => void;
+}) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), 0)] : []), [opts.slice]);
-  const parts = useMemo(() => model?.parts ?? [], [model]);
+  const parts = useMemo(() => (model?.parts ?? []) as PartMeta[], [model]);
   // pulled apart: the button top floats above the bed on the left, the base sits on the right (the colour card opens over it)
   const lidMin = useMemo(() => {
     let z = Infinity;
@@ -148,6 +363,8 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
   const size = model ? Math.max(model.dims.w * (opts.exploded ? 2.1 : 1), model.dims.d, model.dims.top) : 50;
   const mech = model?.mech ?? [0, 0];
   const root = useRef<THREE.Group>(null);
+  const shellRef = useRef<THREE.Group>(null);
+  const capRef = useRef<THREE.Group>(null);
   const lidRef = useRef<THREE.Group>(null);
   const api = useTextDrag(selected, onSelect, onMoveText, root);
   // assemble animation: runs when a model for a new picture / new build mode arrives
@@ -174,16 +391,42 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
   const frame = (p: Part) => showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
-  const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
+  const handleSelectPart = useCallback((p: PartMeta) => {
+    onSelectElement?.(toSelectedElement(p, modelId, elementOverrides?.[p.key]));
+  }, [onSelectElement, modelId, elementOverrides]);
+
+  const handleLidPick = useCallback(
+    (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => {
+      if (!onPick || play) return;
+      const l = lidRef.current?.worldToLocal(at);
+      if (l) onPick({ ...k, x: l.x, y: l.y });
+    },
+    [onPick, play],
+  );
+
   const moving = useRef<THREE.Group>(null);
   const travel = model ? THREE.MathUtils.clamp(model.dims.travel, 0, 4) : 0;
   useFrame(() => {
     if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : 0;
   });
+
+  const activeTarget = play ? null : (selectedElement ?? hoveredElement);
+  const isHoverTarget = !selectedElement && !!hoveredElement;
+
   return (
     <>
       <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
       <CameraRig root={root} size={size} dir={showStarter ? direction : view?.dir ?? OVERVIEW} focusKey={`${showStarter}|${viewKey}|${opts.exploded}|${animKey}`} inset={inset} intro={intro} framing={play || showStarter ? "play" : view ? "tool" : "overview"} />
+      <OverlayProjector
+        target={activeTarget}
+        isHover={isHoverTarget}
+        elementOverrides={elementOverrides}
+        shellRef={shellRef}
+        capRef={capRef}
+        lidRef={lidRef}
+        rootRef={root}
+        onOverlayChange={onOverlayChange}
+      />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
@@ -191,7 +434,7 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
       <directionalLight position={[40, -120, 60]} intensity={0.9} />
 
       {/* print bed: a removable textured sheet on a heatbed */}
-      <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); }}>
+      <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); onSelectElement?.(null); }}>
         <BuildPlate w={opts.bed.w} d={opts.bed.d} color={opts.plate} />
         <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.45} far={60} />
       </group>
@@ -199,10 +442,33 @@ function Scene({ model, starter, opts, selected, onSelect, onMoveText, picked, o
       {/* model: built Z-up in mm, so tip it onto the Y-up scene */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <group ref={root} position={[-mech[0], -mech[1], 0]}>
-          <Lift to={baseLift} x={apart} intro={intro}>{parts.filter((p) => p.stage === "shell").map((p) => mesh(p))}</Lift>
+          <Lift to={baseLift} x={apart} gref={shellRef} intro={intro}>
+            {parts.filter((p) => p.stage === "shell").map((p) => (
+              <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} override={elementOverrides?.[p.key]}
+                isSelectedElement={selectedElement?.partKey === p.key && selectedElement?.modelId === modelId}
+                isHoveredElement={hoveredElement?.partKey === p.key && hoveredElement?.modelId === modelId}
+                onHoverStart={onHoverStart} onHoverEnd={onHoverEnd} onSelectPart={handleSelectPart} play={play} />
+            ))}
+          </Lift>
           <group ref={moving}>
-            <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
-            <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>{parts.filter((p) => p.stage === "lid").map((p) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => { const l = lidRef.current?.worldToLocal(at); if (l) onPick({ ...k, x: l.x, y: l.y }); } : undefined} />)}</Lift>
+            <Lift to={capLift} x={apart} gref={capRef} intro={intro} fly={flyBase * 0.9} delay={0.3}>
+              {parts.filter((p) => p.stage === "cap").map((p) => (
+                <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} override={elementOverrides?.[p.key]}
+                  isSelectedElement={selectedElement?.partKey === p.key && selectedElement?.modelId === modelId}
+                  isHoveredElement={hoveredElement?.partKey === p.key && hoveredElement?.modelId === modelId}
+                  onHoverStart={onHoverStart} onHoverEnd={onHoverEnd} onSelectPart={handleSelectPart} play={play} />
+              ))}
+            </Lift>
+            <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>
+              {parts.filter((p) => p.stage === "lid").map((p) => (
+                <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} override={elementOverrides?.[p.key]}
+                  isSelectedElement={selectedElement?.partKey === p.key && selectedElement?.modelId === modelId}
+                  isHoveredElement={hoveredElement?.partKey === p.key && hoveredElement?.modelId === modelId}
+                  onHoverStart={onHoverStart} onHoverEnd={onHoverEnd} onSelectPart={handleSelectPart} play={play}
+                  api={play ? undefined : api} picked={play ? undefined : picked}
+                  onPick={onPick && !play ? handleLidPick : undefined} />
+              ))}
+            </Lift>
           </group>
         </group>
       </group>
@@ -227,6 +493,12 @@ interface Props {
   /** play mode: click (or hold Space) to press the clicker, with sound */
   play?: boolean;
   onPlayEnd?: () => void;
+  modelId?: string;
+  elementOverrides?: Record<string, ElementOverride>;
+  selectedElement?: SelectedElement | null;
+  onSelectElement?: (el: SelectedElement | null) => void;
+  onHoverElement?: (el: SelectedElement | null) => void;
+  renderContextualOverlay?: (ctx: ContextualOverlayContext) => React.ReactNode;
 }
 
 const ease = (t: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
@@ -412,13 +684,78 @@ function BuildPlate({ w, d, color }: { w: number; d: number; color: string }) {
 
 export default function Viewport3D(props: Props) {
   const has = props.model?.parts.some((p) => p.key.startsWith("txt-"));
-  const { play = false, onPlayEnd } = props;
+  const {
+    play = false,
+    onPlayEnd,
+    modelId = "default",
+    elementOverrides,
+    onSelect,
+    onPick,
+    onSelectElement,
+    onHoverElement,
+    renderContextualOverlay,
+  } = props;
   const press = useRef<ActivePress | null>(null);
+  const [hoveredElement, setHoveredElement] = useState<SelectedElement | null>(null);
+  const [overlayCtx, setOverlayCtx] = useState<ContextualOverlayContext | null>(null);
+
+  const handleHoverStart = useCallback(
+    (p: PartMeta) => {
+      if (play) return;
+      setHoveredElement((prev) => {
+        if (prev?.partKey === p.key && prev?.modelId === modelId) return prev;
+        const next = toSelectedElement(p, modelId, elementOverrides?.[p.key]);
+        onHoverElement?.(next);
+        return next;
+      });
+    },
+    [play, modelId, elementOverrides, onHoverElement],
+  );
+
+  const handleHoverEnd = useCallback(
+    (key: string) => {
+      setHoveredElement((prev) => {
+        if (!prev || prev.partKey !== key) return prev;
+        onHoverElement?.(null);
+        return null;
+      });
+    },
+    [onHoverElement],
+  );
+
+  const effectiveHovered = play ? null : hoveredElement;
+  const effectiveOverlay = play ? null : overlayCtx;
+
+  const handlePointerMissed = useCallback(() => {
+    if (play) return;
+    onSelect(null);
+    onPick?.(null);
+    onSelectElement?.(null);
+  }, [play, onSelect, onPick, onSelectElement]);
+
   return (
     <div className="relative h-full w-full">
-      <Canvas shadows dpr={[1, 2]} camera={{ fov: 32, near: 1, far: 4000, position: [60, 70, 110] }} gl={{ localClippingEnabled: true, antialias: true, preserveDrawingBuffer: true }}>
-        <Scene {...props} press={press} />
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        camera={{ fov: 32, near: 1, far: 4000, position: [60, 70, 110] }}
+        gl={{ localClippingEnabled: true, antialias: true, preserveDrawingBuffer: true }}
+        onPointerMissed={handlePointerMissed}
+      >
+        <Scene
+          {...props}
+          press={press}
+          hoveredElement={effectiveHovered}
+          onHoverStart={handleHoverStart}
+          onHoverEnd={handleHoverEnd}
+          onOverlayChange={setOverlayCtx}
+        />
       </Canvas>
+      {renderContextualOverlay && effectiveOverlay && (
+        <div className="pointer-events-none absolute inset-0 z-30">
+          {renderContextualOverlay(effectiveOverlay)}
+        </div>
+      )}
       {has && !play && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 -translate-x-1/2 rounded-full border border-line bg-panel/90 px-3 py-1.5 text-[11px] font-medium text-ink-2 shadow-soft backdrop-blur">
           Drag text on the button to move it · drag elsewhere to orbit

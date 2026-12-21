@@ -1,18 +1,37 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import type { Model } from "@/lib/build";
+import { enrichPart, type Model, type Part } from "@/lib/build";
 import type { BuildReply, BuildRequest } from "@/lib/build.worker";
 import type { Artwork, Design } from "@/lib/types";
 import type { Paths } from "@/lib/geom";
 
+function sameGeometryDesign(a: Design, b: Design): boolean {
+  if (a === b) return true;
+  return (
+    a.starter === b.starter &&
+    a.sculpt === b.sculpt &&
+    a.shape === b.shape &&
+    a.texts === b.texts &&
+    a.shell === b.shell &&
+    a.colors === b.colors &&
+    a.relief === b.relief &&
+    a.mech === b.mech &&
+    a.charm === b.charm &&
+    a.under === b.under &&
+    a.fit === b.fit &&
+    a.bed === b.bed
+  );
+}
+
 /** Builds the model in a worker; returns the newest finished model and whether a build is running. */
 export function useModel(design: Design, art: Artwork | null, locked: Paths | null, onMissingFont: (f: string) => void) {
-  const [model, setModel] = useState<Model | null>(null);
+  const [rawModel, setRawModel] = useState<Model | null>(null);
   const [error, setError] = useState<string | null>(null);
   type Inputs = { design: Design; art: Artwork | null; locked: Paths | null };
   const [builtFor, setBuiltFor] = useState<Inputs | null>(null);
   const sent = useRef(new Map<number, Inputs>());
+  const lastRequested = useRef<Inputs | null>(null);
   const worker = useRef<Worker | null>(null);
   const seq = useRef(0);
   const old = useRef<Model | null>(null);
@@ -30,20 +49,22 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
       if (inp) setBuiltFor(inp);
       setError(r.ok ? null : r.error);
       if (!r.ok) {
-        setModel(null);
+        setRawModel(null);
         return;
       }
       r.missing.forEach((f) => missing.current(f));
-      const parts = r.model.parts.map((p) => {
+      const baseDesign = inp?.design ?? design;
+      const baseArt = inp ? inp.art : art;
+      const parts: Part[] = r.model.parts.map((p) => {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.BufferAttribute(p.pos, 3));
         if (p.nrm) geo.setAttribute("normal", new THREE.BufferAttribute(p.nrm, 3)); else geo.computeVertexNormals();
-        return { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, geo };
+        return enrichPart({ key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, geo }, baseDesign, baseArt);
       });
       const m: Model = { ...r.model, parts };
       const prev = old.current;
       old.current = m;
-      setModel(m);
+      setRawModel(m);
       // free the GPU buffers of the model we just replaced
       if (prev) setTimeout(() => prev.parts.forEach((p) => p.geo.dispose()), 800);
     };
@@ -51,12 +72,40 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
   }, []);
 
   useEffect(() => {
+    const prev = lastRequested.current;
+    if (prev && sameGeometryDesign(prev.design, design) && prev.art === art && prev.locked === locked) {
+      return;
+    }
+    const nextInp: Inputs = { design, art, locked };
+    lastRequested.current = nextInp;
     const id = ++seq.current;
     sent.current.clear();
-    sent.current.set(id, { design, art, locked });
+    sent.current.set(id, nextInp);
     worker.current?.postMessage({ id, design, art, locked } satisfies BuildRequest);
   }, [design, art, locked]);
 
-  const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked;
+  const model = useMemo<Model | null>(() => {
+    if (!rawModel) return null;
+    const overrides = design.elementOverrides;
+    if (!overrides) return rawModel;
+    return {
+      ...rawModel,
+      parts: rawModel.parts.map((p) => {
+        const ov = overrides[p.key];
+        if (!ov) return p;
+        return {
+          ...p,
+          color: ov.color ?? p.color,
+          print: ov.hide ? false : p.print,
+        };
+      }),
+    };
+  }, [rawModel, design.elementOverrides]);
+
+  const building =
+    !builtFor ||
+    !sameGeometryDesign(builtFor.design, design) ||
+    builtFor.art !== art ||
+    builtFor.locked !== locked;
   return { model, building, error: building ? null : error };
 }

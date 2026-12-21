@@ -16,7 +16,107 @@ import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
 export type Stage = "shell" | "lid" | "cap" | "switch";
-export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean }
+export interface PartBounds {
+  min: [number, number, number];
+  max: [number, number, number];
+  center: [number, number, number];
+}
+export interface Part {
+  key: string;
+  name: string;
+  geo: THREE.BufferGeometry;
+  color: string;
+  stage: Stage;
+  print: boolean;
+  semanticType?: string;
+  componentGroup?: string;
+  instanceId?: string;
+  matchKey?: string;
+  bounds?: PartBounds;
+  artRef?: { idx: number; piece: number };
+  textId?: string;
+}
+
+export function computePartBounds(geo: THREE.BufferGeometry): PartBounds | undefined {
+  geo.computeBoundingBox();
+  const b = geo.boundingBox;
+  if (!b || b.isEmpty()) return undefined;
+  return {
+    min: [b.min.x, b.min.y, b.min.z],
+    max: [b.max.x, b.max.y, b.max.z],
+    center: [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2],
+  };
+}
+
+export function enrichPart(part: Part, design: Design, art: Artwork | null): Part {
+  const bounds = part.bounds ?? computePartBounds(part.geo);
+  const ov = design.elementOverrides?.[part.key];
+  const color = ov?.color ?? part.color;
+  const print = ov?.hide ? false : part.print;
+
+  const artMatch = part.key.match(/^art-(\d+)(?:-p(\d+))?$/);
+  if (artMatch) {
+    const idx = Number(artMatch[1]);
+    const piece = artMatch[2] !== undefined ? Number(artMatch[2]) : -1;
+    const artKey = art ? `${art.source}:${art.twemoji || art.name || art.quantId}` : "unknown";
+    return {
+      ...part,
+      color,
+      print,
+      bounds,
+      artRef: part.artRef ?? { idx, piece },
+      semanticType: part.semanticType ?? (piece >= 0 ? "artwork:piece" : "artwork:layer"),
+      componentGroup: part.componentGroup ?? "artwork",
+      instanceId: part.instanceId ?? (piece >= 0 ? `${idx}:${piece}` : String(idx)),
+      matchKey: part.matchKey ?? `art:${artKey}:${idx}`,
+    };
+  }
+
+  if (part.key.startsWith("txt-") || part.key.startsWith("halo-")) {
+    const isHalo = part.key.startsWith("halo-");
+    const id = part.key.slice(isHalo ? 5 : 4);
+    const surface = design.texts.find((t) => t.id === id)?.surface ?? "lid";
+    return {
+      ...part,
+      color,
+      print,
+      bounds,
+      textId: part.textId ?? id,
+      semanticType: part.semanticType ?? (isHalo ? "text:halo" : "text"),
+      componentGroup: part.componentGroup ?? (isHalo ? "text-halo" : "text"),
+      instanceId: part.instanceId ?? id,
+      matchKey: part.matchKey ?? (isHalo ? `text:halo:${surface}` : `text:${surface}`),
+    };
+  }
+
+  if (part.key.startsWith("sculpt-")) {
+    const rest = part.key.slice(7);
+    const m = rest.match(/^(.+)-(\d+)$/);
+    const group = part.componentGroup ?? (m ? m[1] : rest);
+    const inst = part.instanceId ?? (m ? m[2] : "0");
+    return {
+      ...part,
+      color,
+      print,
+      bounds,
+      semanticType: part.semanticType ?? `sculpt:${group}`,
+      componentGroup: group,
+      instanceId: inst,
+      matchKey: part.matchKey ?? `sculpt:${group}`,
+    };
+  }
+
+  return {
+    ...part,
+    color,
+    print,
+    bounds,
+    semanticType: part.semanticType ?? `structure:${part.key}`,
+    componentGroup: part.componentGroup ?? part.key,
+    instanceId: part.instanceId ?? "0",
+    matchKey: part.matchKey ?? `structure:${part.key}`,
+  };
+}
 export interface Region {
   idx: number; color: string; paths: Paths; z: number; h: number;
   /** index into art.pieces when this is a single edited piece */ piece?: number;
@@ -699,9 +799,9 @@ export function buildModel(inp: BuildInput): Model {
   const all = union(outline, union(lidOutline, charm));
   const ab = bounds(all) ?? ob;
   const box = new THREE.Box3();
-  for (const p of parts) {
-    p.geo.computeBoundingBox();
-    box.union(p.geo.boundingBox!);
+  for (let i = 0; i < parts.length; i++) {
+    parts[i] = enrichPart(parts[i], d, art);
+    if (parts[i].geo.boundingBox) box.union(parts[i].geo.boundingBox!);
   }
   const topZ = box.max.z;
   if (d.starter) {

@@ -1,6 +1,8 @@
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { prepareRecess } from "./recessedLid";
+import { createProjectModel, normalizeSnapshot, type NormalizedSnapshot } from "./project";
+import { migrateDesign, uid, type Artwork, type Design, type ProjectModel, type ProjectSnapshot } from "./types";
 
 /** The supplied clicker mechanism parts (public/models). */
 export interface MechModels {
@@ -45,3 +47,88 @@ export function loadModels(): Promise<MechModels> {
 
 /** Height of a part (mm). */
 export const heightOf = (g: THREE.BufferGeometry) => { g.computeBoundingBox(); return g.boundingBox!.max.z - g.boundingBox!.min.z; };
+
+export interface ProjectFileV1 {
+  v: 1;
+  name: string;
+  design: Design;
+  art: Artwork | null;
+}
+
+export interface ProjectFileV2 {
+  v: 2;
+  name: string;
+  activeModelId: string;
+  models: ProjectModel[];
+}
+
+export type ProjectFile = ProjectFileV1 | ProjectFileV2;
+
+export interface LoadedProjectFile {
+  version: 1 | 2;
+  name: string;
+  snapshot: NormalizedSnapshot;
+}
+
+/** Serialize a project snapshot to the v2 multi-model `.makerlab.json` format. */
+export function serializeProjectFile(name: string, snapshot: ProjectSnapshot): ProjectFileV2 {
+  const norm = normalizeSnapshot(snapshot);
+  return {
+    v: 2,
+    name,
+    activeModelId: norm.activeModelId,
+    models: norm.models,
+  };
+}
+
+/**
+ * Parse a `.makerlab.json` payload (string or object), supporting both
+ * v2 multi-model projects and v1 single-model projects.
+ */
+export function parseProjectFile(input: unknown): LoadedProjectFile {
+  const raw = typeof input === "string" ? (JSON.parse(input) as unknown) : input;
+  if (!raw || typeof raw !== "object") {
+    throw new Error("Invalid project file: expected a JSON object.");
+  }
+  const obj = raw as Record<string, unknown>;
+  const name = typeof obj.name === "string" && obj.name.trim() ? obj.name : "clicker";
+
+  if (obj.v === 2 && Array.isArray(obj.models) && obj.models.length > 0) {
+    const models: ProjectModel[] = obj.models.map((item, idx) => {
+      const m = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      return createProjectModel({
+        id: typeof m.id === "string" && m.id ? m.id : uid(),
+        name: typeof m.name === "string" && m.name.trim() ? m.name : `Model ${idx + 1}`,
+        design: migrateDesign(m.design as Partial<Design> | undefined),
+        art: (m.art as Artwork | null | undefined) ?? null,
+      });
+    });
+    const activeModelId =
+      typeof obj.activeModelId === "string" && models.some((m) => m.id === obj.activeModelId)
+        ? obj.activeModelId
+        : models[0].id;
+    const active = models.find((m) => m.id === activeModelId) ?? models[0];
+    return {
+      version: 2,
+      name,
+      snapshot: normalizeSnapshot({
+        design: active.design,
+        art: active.art,
+        models,
+        activeModelId,
+      }),
+    };
+  }
+
+  if (obj.v === 1 || "design" in obj) {
+    const design = migrateDesign(obj.design as Partial<Design> | undefined);
+    const art = (obj.art as Artwork | null | undefined) ?? null;
+    return {
+      version: 1,
+      name,
+      snapshot: normalizeSnapshot({ design, art }),
+    };
+  }
+
+  throw new Error("Unsupported project file format.");
+}

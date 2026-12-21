@@ -65,9 +65,147 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
     .54 * Math.sin(Math.PI * z / h) ** 2;
 }
 
+const REPEATED_SCULPT_GROUPS: Record<string, string> = {
+  sugar0: "sprinkles",
+  sugar1: "sprinkles",
+  spots: "spots",
+  toes: "toes",
+  claws: "claws",
+  bolts: "bolts",
+  slots: "slots",
+  rivet: "rivet",
+  paws: "paws",
+  red: "baubles",
+  hoops: "hoops",
+  blush: "blush",
+  glints: "glints",
+  snow: "snow",
+  ears: "ears",
+  inner: "inner",
+  stripes: "stripes",
+};
+
+/**
+ * Split a merged BufferGeometry into disconnected triangle components
+ * in deterministic order of first appearance.
+ */
+function splitGeometryComponents(geo: THREE.BufferGeometry): THREE.BufferGeometry[] {
+  const src = geo.index ? geo.toNonIndexed() : geo;
+  const pos = src.getAttribute("position");
+  if (!pos || pos.count < 3) return [geo];
+
+  const triCount = Math.floor(pos.count / 3);
+  if (triCount <= 1) return [geo];
+
+  const parent = new Int32Array(triCount);
+  for (let i = 0; i < triCount; i++) parent[i] = i;
+
+  const find = (x: number): number => {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  };
+  const unite = (a: number, b: number) => {
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const vertOwner = new Map<string, number>();
+  for (let t = 0; t < triCount; t++) {
+    const base = t * 3;
+    for (let j = 0; j < 3; j++) {
+      const idx = base + j;
+      const key = `${Math.round(pos.getX(idx) * 1e4)},${Math.round(pos.getY(idx) * 1e4)},${Math.round(pos.getZ(idx) * 1e4)}`;
+      const owner = vertOwner.get(key);
+      if (owner === undefined) vertOwner.set(key, t);
+      else unite(t, owner);
+    }
+  }
+
+  const groups = new Map<number, number[]>();
+  for (let t = 0; t < triCount; t++) {
+    const root = find(t);
+    let list = groups.get(root);
+    if (!list) {
+      list = [];
+      groups.set(root, list);
+    }
+    list.push(t);
+  }
+
+  if (groups.size <= 1) return [geo];
+
+  const nrm = src.getAttribute("normal");
+  const out: THREE.BufferGeometry[] = [];
+  for (const tris of groups.values()) {
+    const pArr = new Float32Array(tris.length * 9);
+    const nArr = nrm ? new Float32Array(tris.length * 9) : null;
+    for (let i = 0; i < tris.length; i++) {
+      const srcBase = tris[i] * 3;
+      const dstBase = i * 9;
+      for (let j = 0; j < 3; j++) {
+        const vi = srcBase + j;
+        const off = dstBase + j * 3;
+        pArr[off] = pos.getX(vi);
+        pArr[off + 1] = pos.getY(vi);
+        pArr[off + 2] = pos.getZ(vi);
+        if (nArr && nrm) {
+          nArr[off] = nrm.getX(vi);
+          nArr[off + 1] = nrm.getY(vi);
+          nArr[off + 2] = nrm.getZ(vi);
+        }
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pArr, 3));
+    if (nArr) g.setAttribute("normal", new THREE.BufferAttribute(nArr, 3));
+    else g.computeVertexNormals();
+    out.push(g);
+  }
+  return out;
+}
+
+function expandRepeatedSculptParts(rawParts: Part[]): Part[] {
+  const out: Part[] = [];
+  const groupCounters = new Map<string, number>();
+
+  for (const p of rawParts) {
+    const rawKey = p.key.startsWith("sculpt-") ? p.key.slice("sculpt-".length) : p.key;
+    const group = REPEATED_SCULPT_GROUPS[rawKey];
+    if (!group) {
+      out.push({
+        ...p,
+        semanticType: p.semanticType ?? `sculpt:${rawKey}`,
+        componentGroup: p.componentGroup ?? rawKey,
+        instanceId: p.instanceId ?? "0",
+        matchKey: p.matchKey ?? `sculpt:${rawKey}`,
+      });
+      continue;
+    }
+
+    const components = splitGeometryComponents(p.geo);
+    for (const compGeo of components) {
+      const idx = groupCounters.get(group) ?? 0;
+      groupCounters.set(group, idx + 1);
+      out.push({
+        ...p,
+        key: `sculpt-${group}-${idx}`,
+        geo: compGeo,
+        semanticType: `sculpt:${group}`,
+        componentGroup: group,
+        instanceId: String(idx),
+        matchKey: `sculpt:${group}`,
+      });
+    }
+  }
+  return out;
+}
+
 export function sculpt(id: Starter, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
   if (id === "paw" || id === "egg" || id === "macaron" || id === "panic" || id === "cat" || id === "mushroom")
-    return sculptCharacter(id, lid, top, shellH, d);
+    return expandRepeatedSculptParts(sculptCharacter(id, lid, top, shellH, d));
   const colors = d.colors;
   const parts: Part[] = [];
   const add = (key: string, name: string, color: string, geo: THREE.BufferGeometry, stage: Part["stage"] = "lid") =>
@@ -195,5 +333,5 @@ export function sculpt(id: Starter, lid: Paths, top: number, shellH: number, she
     add("blush", "Blush", colors.accent, mergeSimple(blush));
     if (glints.length) add("glints", "Eye highlights", colors.cream, mergeSimple(glints));
   }
-  return parts;
+  return expandRepeatedSculptParts(parts);
 }

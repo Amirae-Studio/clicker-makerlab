@@ -5,11 +5,20 @@ import {
   Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
   Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play,
 } from "lucide-react";
-import { DEFAULT_DESIGN, BEDS, migrateDesign, starterDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import {
+  DEFAULT_DESIGN, BEDS, starterDesign,
+  type ApplyScope, type Artwork, type PieceEdit, type SelectedElement, type Tracer,
+} from "@/lib/types";
 import type { Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
+import { colorOf, visibleLayers } from "@/lib/colors";
 import { mmToArt } from "@/lib/build";
-import type { Picked, PickHit } from "./Viewport3D";
+import { parseProjectFile, serializeProjectFile } from "@/lib/models";
+import {
+  addModelToSnapshot, duplicateModelInSnapshot, removeModelFromSnapshot, switchActiveModel, updateModelInSnapshot,
+} from "@/lib/project";
+import { applyPropertyWithScope, countMatchingTargets, type PropertyPatch } from "@/lib/matching";
+import type { ContextualOverlayContext, Picked, PickHit } from "./Viewport3D";
 import type { Paths } from "@/lib/geom";
 import { export3mf, exportStlZip, download } from "@/lib/export3mf";
 import { useHistory } from "./useHistory";
@@ -18,6 +27,7 @@ import { Btn, cx } from "./ui";
 import { Logo } from "./Logo";
 import ArtworkPanel, { ArtColoursPanel } from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
+import ContextualToolbar from "./ContextualToolbar";
 import Canvas2D from "./Canvas2D";
 import {
   StarterPanel, SilhouettePanel, LetteringPanel, ShellPanel, PalettePanel, SwitchPanel, CharmPanel,
@@ -54,7 +64,11 @@ const TABS = GROUPS.flatMap((g) => g.tools);
 
 export default function Studio() {
   const h = useHistory({ design: DEFAULT_DESIGN, art: null });
-  const { design, art, setDesign, setArt } = h;
+  const {
+    design, art, setDesign, setArt,
+    snapshot, models, activeModelId, setSnapshot,
+    beginTransaction, preview, commitTransaction, cancelTransaction,
+  } = h;
   const [tracer, setTracer] = useState<Tracer>("custom");
   const [tab, setTab] = useState<Tab | null>("art");
   const [view, setView] = useState<"3d" | "2d">("3d");
@@ -66,6 +80,11 @@ export default function Studio() {
   const endPlay = useCallback(() => setPlay(false), []);
   const [dark, setDark] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedElement, setSelectedElement] = useState<SelectedElement | null>(null);
+  const [hoveredElement, setHoveredElement] = useState<SelectedElement | null>(null);
+  const [hoverPinned, setHoverPinned] = useState(false);
+  const [activeScope, setActiveScope] = useState<ApplyScope>("element");
+  const [recentColors, setRecentColors] = useState<string[]>([]);
   const [name, setName] = useState("my-clicker");
   const [locked, setLocked] = useState<Paths | null>(null);
   const [bedOpen, setBedOpen] = useState(false);
@@ -97,7 +116,41 @@ export default function Studio() {
 
   // picked pieces must still exist in the picture
   const pick = art ? picked.filter((q) => art.pieces?.[q.piece]?.idx === q.idx) : [];
-  const closePick = () => { setPicked([]); setMulti(false); };
+  const closePick = () => {
+    setPicked([]);
+    setMulti(false);
+    setSelectedElement((prev) => (prev?.artRef ? null : prev));
+  };
+  const clearSelections = useCallback(() => {
+    setSelected(null);
+    setPicked([]);
+    setMulti(false);
+    setSelectedElement(null);
+    setHoveredElement(null);
+    setHoverPinned(false);
+  }, [setSelected, setPicked, setMulti, setSelectedElement, setHoveredElement, setHoverPinned]);
+
+  const effectiveSelectedElement = (() => {
+    if (!selectedElement) return null;
+    if (selectedElement.modelId !== activeModelId) return null;
+    if (selectedElement.textId && !design.texts.some((t) => t.id === selectedElement.textId)) return null;
+    if (design.elementOverrides?.[selectedElement.partKey]?.hide) return null;
+    return selectedElement;
+  })();
+
+  const handleSelectElement = (el: SelectedElement | null) => {
+    setSelectedElement(el);
+    setHoverPinned(false);
+    if (!el) return;
+    if (el.textId) {
+      setSelected(el.textId);
+    } else if (!el.artRef) {
+      setSelected(null);
+      setPicked([]);
+      setMulti(false);
+    }
+  };
+
   /** a click on the picture: pick that piece (Shift/Ctrl-click or "Select more" adds to the selection) */
   const onPick = (hit: PickHit | null) => {
     if (!hit || !art || !model?.artMap) { if (!multi) closePick(); return; }
@@ -116,27 +169,85 @@ export default function Studio() {
     }
     if (kept.length !== list.length || kept.some((e, i) => e !== list[i])) setArt({ ...art, pieces: kept });
     const has = sel.some((q) => q.piece === at);
-    setPicked(add ? (has ? sel.filter((q) => q.piece !== at) : [...sel, { idx: hit.idx, piece: at }]) : [{ idx: hit.idx, piece: at }]);
+    const nextPicked = add ? (has ? sel.filter((q) => q.piece !== at) : [...sel, { idx: hit.idx, piece: at }]) : [{ idx: hit.idx, piece: at }];
+    setPicked(nextPicked);
+    if (!add && nextPicked.length === 1) {
+      const key = `art-${hit.idx}-p${at}`;
+      const part = model.parts.find((p) => p.key === key);
+      if (part) {
+        const ov = design.elementOverrides?.[key];
+        setSelectedElement({
+          id: `${activeModelId}:${key}`,
+          modelId: activeModelId,
+          partKey: key,
+          semanticType: part.semanticType ?? "artwork",
+          matchKey: part.matchKey ?? `art-${hit.idx}`,
+          label: part.name || key,
+          stage: part.stage,
+          color: ov?.color ?? part.color,
+          material: ov?.material,
+          bounds: part.bounds,
+          artRef: { idx: hit.idx, piece: at },
+        });
+        setHoverPinned(false);
+      }
+    }
   };
   const animKey = design.starter ?? `${art?.src.length ?? 0}:${art?.colors ?? 0}:${art?.preset ?? ""}`;
 
   // a fresh picture goes straight onto the button
-  const { reset } = h;
   const onNewArt = useCallback((a: Artwork) => {
     if (design.starter) {
-      reset({ design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
+      setSnapshot((s) => updateModelInSnapshot(s, activeModelId, (m) => ({
+        ...m,
+        design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } },
+        art: a,
+      })));
     } else setArt(a);
+    clearSelections();
     setView("3d");
-  }, [design, reset, setArt]);
+  }, [design, activeModelId, setSnapshot, setArt, clearSelections]);
 
   const onStarter = (id: Starter) => {
-    if (design.starter !== id) reset({ design: starterDesign(id, design), art: null });
-    closePick();
-    setSelected(null);
+    if (design.starter !== id) {
+      setSnapshot((s) => updateModelInSnapshot(s, activeModelId, (m) => ({
+        ...m,
+        design: starterDesign(id, design),
+        art: null,
+      })));
+    }
+    clearSelections();
     setView("3d");
     setExploded(false);
     setSlice(false);
     if (!wide) setTab(null);
+  };
+
+  const onSwitchModel = (id: string) => {
+    if (id === activeModelId) return;
+    cancelTransaction();
+    setSnapshot((s) => switchActiveModel(s, id));
+    clearSelections();
+    setLocked(null);
+  };
+  const onAddModel = () => {
+    cancelTransaction();
+    setSnapshot((s) => addModelToSnapshot(s));
+    clearSelections();
+    setLocked(null);
+  };
+  const onDuplicateModel = (id: string) => {
+    cancelTransaction();
+    setSnapshot((s) => duplicateModelInSnapshot(s, id));
+    clearSelections();
+    setLocked(null);
+  };
+  const onDeleteModel = (id: string) => {
+    if (models.length <= 1) return;
+    cancelTransaction();
+    setSnapshot((s) => removeModelFromSnapshot(s, id));
+    clearSelections();
+    setLocked(null);
   };
 
   // keyboard + paste
@@ -163,29 +274,61 @@ export default function Studio() {
     try { download(await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji), `${name || "clicker"}.3mf`); setToast("3MF ready. In Bambu Studio use File → Open Project (not Import), so the colours come with it."); }
     finally { setExporting(false); }
   };
-  const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
+  const save = () => {
+    const payload = serializeProjectFile(name, snapshot);
+    download(new Blob([JSON.stringify(payload)], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
+  };
   const load = () => {
     const i = document.createElement("input");
     i.type = "file"; i.accept = ".json";
     i.onchange = async () => {
       const f = i.files?.[0]; if (!f) return;
       try {
-        const j = JSON.parse(await f.text());
-        const opened = migrateDesign(j.design);
-        h.reset({ design: opened, art: opened.starter ? null : j.art ?? null });
-        if (opened.starter) { setView("3d"); setExploded(false); setSlice(false); }
-        if (j.name) setName(j.name);
+        const loaded = parseProjectFile(await f.text());
+        h.reset(loaded.snapshot);
+        clearSelections();
+        setLocked(null);
+        if (loaded.snapshot.design.starter) { setView("3d"); setExploded(false); setSlice(false); }
+        setName(loaded.name);
         setToast("Project opened");
       } catch { setToast("That file isn't a Clicker Labs project"); }
     };
     i.click();
   };
 
+  const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
+  const pickText = (id: string | null) => {
+    setSelected(id);
+    if (id) {
+      setTab("text");
+      const part = model?.parts.find((p) => p.textId === id || p.key === `txt-${id}`);
+      if (part) {
+        const ov = design.elementOverrides?.[part.key];
+        setSelectedElement({
+          id: `${activeModelId}:${part.key}`,
+          modelId: activeModelId,
+          partKey: part.key,
+          semanticType: part.semanticType ?? "text",
+          matchKey: part.matchKey ?? "text-lid",
+          label: part.name || part.key,
+          stage: part.stage,
+          color: ov?.color ?? part.color,
+          material: ov?.material,
+          bounds: part.bounds,
+          textId: id,
+        });
+        setHoverPinned(false);
+      }
+    } else {
+      setSelectedElement((prev) => (prev?.textId ? null : prev));
+    }
+  };
+
   const props = { d: design, set: setDesign, model, art };
   const panel = (() => {
     switch (tab) {
       case "shape": return <SilhouettePanel {...props} />;
-      case "text": return <LetteringPanel {...props} selected={selected} onSelect={setSelected} />;
+      case "text": return <LetteringPanel {...props} selected={selected} onSelect={pickText} />;
       case "shell": return <ShellPanel {...props} />;
       case "palette": return <PalettePanel {...props} />;
       case "colors": return design.starter ? <StarterPanel {...props} /> : <ArtColoursPanel art={art} setArt={setArt} d={design} set={setDesign} model={model} onPickPieces={() => { setPicked([]); setMulti(true); }} />;
@@ -193,7 +336,23 @@ export default function Studio() {
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
-      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)} />;
+      case "project": return (
+        <ProjectPanel
+          {...props}
+          model={building ? null : model}
+          name={name}
+          setName={setName}
+          onSave={save}
+          onLoad={load}
+          onStl={async () => model && download(await exportStlZip(model.parts, !!art?.twemoji), `${name}-stl.zip`)}
+          models={models}
+          activeModelId={activeModelId}
+          onSwitchModel={onSwitchModel}
+          onAddModel={onAddModel}
+          onDuplicateModel={onDuplicateModel}
+          onDeleteModel={onDeleteModel}
+        />
+      );
       default: return null;
     }
   })();
@@ -206,8 +365,103 @@ export default function Studio() {
   // "auto" is the dark textured build sheet, which reads well in both themes
   const plate = design.colors.plate === "auto" ? "#2b2e34" : design.colors.plate;
   const filaments = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
-  const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
-  const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
+  const paletteColors = (() => {
+    const cols: string[] = [];
+    if (art) {
+      for (const l of visibleLayers(art)) cols.push(colorOf(art, l.idx));
+    }
+    for (const c of Object.values(design.colors)) {
+      if (c && c !== "auto") cols.push(c);
+    }
+    return [...new Set(cols.map((c) => c.toLowerCase()))];
+  })();
+  const syncPieceOverrides = (partKeys: string[], ch: Partial<PieceEdit>) => {
+    setDesign((d) => {
+      const cur = d.elementOverrides ?? {};
+      const next = { ...cur };
+      for (const key of partKeys) {
+        const existing = next[key];
+        if (!existing && ch.color === undefined && ch.lift === undefined && ch.hide === undefined) continue;
+        const updated = { ...(existing ?? {}) };
+        if ("color" in ch) {
+          if (ch.color === undefined) delete updated.color;
+          else updated.color = ch.color;
+        }
+        if ("lift" in ch) {
+          if (ch.lift === undefined) delete updated.lift;
+          else updated.lift = ch.lift;
+        }
+        if ("hide" in ch) {
+          if (ch.hide === undefined) delete updated.hide;
+          else updated.hide = ch.hide;
+        }
+        if (Object.keys(updated).length === 0) delete next[key];
+        else next[key] = updated;
+      }
+      return { ...d, elementOverrides: Object.keys(next).length > 0 ? next : undefined };
+    });
+  };
+  const renderContextualOverlay = (ctx: ContextualOverlayContext) => (
+    <ContextualToolbar
+      target={ctx.target}
+      anchor={ctx.anchor}
+      viewportSize={ctx.viewportSize}
+      isHover={ctx.isHover}
+      override={design.elementOverrides?.[ctx.target.partKey]}
+      recentColors={recentColors}
+      paletteColors={paletteColors}
+      matchCounts={countMatchingTargets(snapshot, ctx.target)}
+      activeScope={activeScope}
+      onChangeScope={setActiveScope}
+      onPreviewProperty={(patch) => {
+        beginTransaction();
+        if (effectiveSelectedElement?.id !== ctx.target.id) {
+          setSelectedElement(ctx.target);
+          setHoverPinned(false);
+        }
+        preview((s) => applyPropertyWithScope(s, ctx.target, activeScope, patch));
+      }}
+      onCommitProperty={(patch, scope) => {
+        cancelTransaction();
+        commitTransaction((s) => applyPropertyWithScope(s, ctx.target, scope, patch));
+        if (patch.color) {
+          const c = patch.color.toLowerCase();
+          setRecentColors((prev) => [c, ...prev.filter((x) => x !== c)].slice(0, 8));
+        }
+        if (patch.hide) {
+          setSelectedElement(null);
+          setHoveredElement(null);
+          setHoverPinned(false);
+        }
+      }}
+      onCancelProperty={() => {
+        cancelTransaction();
+        setHoverPinned(false);
+      }}
+      onMoreAction={(action) => {
+        const patch: PropertyPatch = action === "hide" ? { hide: true } : { reset: true };
+        cancelTransaction();
+        commitTransaction((s) => applyPropertyWithScope(s, ctx.target, activeScope, patch));
+        if (action === "hide") {
+          setSelectedElement(null);
+          setHoveredElement(null);
+          setHoverPinned(false);
+        }
+      }}
+      onPointerEnterToolbar={() => {
+        if (!effectiveSelectedElement && hoveredElement) {
+          setSelectedElement(hoveredElement);
+          setHoverPinned(true);
+        }
+      }}
+      onPointerLeaveToolbar={() => {
+        if (hoverPinned && !h.inTransaction) {
+          setSelectedElement(null);
+          setHoverPinned(false);
+        }
+      }}
+    />
+  );
 
   const panelHead = (label: string) => (
     <header className="flex shrink-0 items-center gap-3 border-b border-line py-3 pl-[18px] pr-3">
@@ -227,7 +481,7 @@ export default function Studio() {
         <div className="hidden items-center gap-0.5 border-l border-line pl-2 md:flex">
           <Btn variant="ghost" className="!px-2" onClick={h.undo} disabled={!h.canUndo} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></Btn>
           <Btn variant="ghost" className="!px-2" onClick={h.redo} disabled={!h.canRedo} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></Btn>
-          <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ design: DEFAULT_DESIGN, art: null }); setSelected(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
+          <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ design: DEFAULT_DESIGN, art: null }); clearSelections(); setLocked(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
         </div>
         <div className="flex-1" />
         <div className="flex rounded-full bg-sunk p-[3px]" role="group" aria-label="Theme">
@@ -281,8 +535,10 @@ export default function Studio() {
       <main className="relative min-w-0 flex-1 overflow-hidden bg-viewport">
         <div className="absolute inset-0">
         {view === "3d" ? (
-          <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
+          <Viewport3D model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={`${activeModelId}:${animKey}`} building={building}
             starter={design.starter} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => setTab(t as Tab)} play={play} onPlayEnd={endPlay}
+            modelId={activeModelId} elementOverrides={design.elementOverrides} selectedElement={effectiveSelectedElement}
+            onSelectElement={handleSelectElement} onHoverElement={setHoveredElement} renderContextualOverlay={renderContextualOverlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             opts={{ exploded: exploded && !play, slice: slice && !play, bed, plate, dark }} />
         ) : (
@@ -346,7 +602,7 @@ export default function Studio() {
         </div>
         {art && (pick.length > 0 || multi) && (
           <div className="absolute right-3 top-[60px] z-30">
-            <ColourPop art={art} picked={pick} setArt={setArt} multi={multi} setMulti={setMulti} onClose={closePick} />
+            <ColourPop art={art} picked={pick} setArt={setArt} multi={multi} setMulti={setMulti} onClose={closePick} elementOverrides={design.elementOverrides} onSyncOverrides={syncPieceOverrides} />
           </div>
         )}
         <div className="pointer-events-none absolute bottom-3 right-3 z-10 flex w-[232px] flex-col items-stretch gap-2">

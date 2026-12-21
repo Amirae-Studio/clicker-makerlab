@@ -1,22 +1,28 @@
 "use client";
 import { RotateCcw, Trash2, X, Plus, PaintBucket, MousePointerClick } from "lucide-react";
-import type { Artwork, PieceEdit } from "@/lib/types";
+import type { Artwork, ElementOverride, PieceEdit } from "@/lib/types";
 import { colorOf, visibleLayers } from "@/lib/colors";
 import { Slider, cx } from "./ui";
 
+const partKeyFor = (q: { idx: number; piece: number }) => `art-${q.idx}-p${q.piece}`;
+
 /** The card that opens when pieces of the picture are clicked (Flat or 3D view). Only those pieces change. */
-export default function ColourPop({ art, picked, setArt, multi, setMulti, onClose }: {
+export default function ColourPop({ art, picked, setArt, multi, setMulti, onClose, elementOverrides, onSyncOverrides }: {
   art: Artwork; picked: { idx: number; piece: number }[]; setArt: (a: Artwork) => void;
   multi: boolean; setMulti: (v: boolean) => void; onClose: () => void;
+  elementOverrides?: Record<string, ElementOverride>;
+  onSyncOverrides?: (partKeys: string[], ch: Partial<PieceEdit>) => void;
 }) {
   const list = art.pieces ?? [];
   const sel = picked.filter((q) => list[q.piece]);
   const n = sel.length;
   const first = n ? list[sel[0].piece] : undefined;
+  const effColor = (q: { idx: number; piece: number }) => elementOverrides?.[partKeyFor(q)]?.color ?? list[q.piece].color;
+  const effLift = (q: { idx: number; piece: number }) => elementOverrides?.[partKeyFor(q)]?.lift ?? list[q.piece].lift ?? 0;
   const base = first ? colorOf(art, first.idx) : "#cccccc";
-  const cur = first ? first.color ?? base : base;
-  const same = sel.every((q) => (list[q.piece].color ?? colorOf(art, q.idx)).toLowerCase() === cur.toLowerCase());
-  const anyColor = sel.some((q) => list[q.piece].color);
+  const cur = n ? effColor(sel[0]) ?? base : base;
+  const same = sel.every((q) => (effColor(q) ?? colorOf(art, q.idx)).toLowerCase() === cur.toLowerCase());
+  const anyColor = sel.some((q) => Boolean(effColor(q)));
   const palette = visibleLayers(art).map((l) => colorOf(art, l.idx));
   const on = new Set(sel.map((q) => q.piece));
   const edit = (ch: Partial<PieceEdit>) => {
@@ -29,13 +35,16 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
         return m;
       }),
     });
+    onSyncOverrides?.(sel.map(partKeyFor), ch);
   };
   const everyPiece = () => {
-    if (n !== 1 || !first?.color) return;
+    const chosen = n === 1 ? effColor(sel[0]) : undefined;
+    if (n !== 1 || !first || !chosen) return;
     const m = { ...first }; delete m.color;
-    setArt({ ...art, recolor: { ...art.recolor, [first.idx]: first.color }, pieces: list.map((x, i) => (i === sel[0].piece ? m : x)) });
+    setArt({ ...art, recolor: { ...art.recolor, [first.idx]: chosen }, pieces: list.map((x, i) => (i === sel[0].piece ? m : x)) });
+    onSyncOverrides?.([partKeyFor(sel[0])], { color: undefined });
   };
-  const lift = first?.lift ?? 0;
+  const lift = n ? effLift(sel[0]) : 0;
 
   return (
     <div className="pop-in w-[300px] rounded-2xl border border-line bg-panel p-4 shadow-soft" onPointerDown={(ev) => ev.stopPropagation()}>
