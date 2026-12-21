@@ -3,11 +3,9 @@ import { useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   Layers,
-  Link2,
   Maximize2,
   Pipette,
   RotateCcw,
-  Unlink2,
   X,
 } from "lucide-react";
 import type {
@@ -132,14 +130,13 @@ export default function ContextualToolbar({
   onPointerLeaveToolbar,
 }: ContextualToolbarProps) {
   const [openTab, setOpenTab] = useState<ToolTab | null>(null);
-  const [proportional, setProportional] = useState(true);
   const [pendingPatch, setPendingPatch] = useState<PropertyPatch | null>(null);
   const [showScopePopover, setShowScopePopover] = useState(false);
   const [scopeChosenForEdit, setScopeChosenForEdit] = useState(false);
   const [hexDraft, setHexDraft] = useState<string | null>(null);
   const [prevTargetId, setPrevTargetId] = useState(target.id);
   const toolbarRef = useRef<HTMLDivElement>(null);
-  const [boxSize, setBoxSize] = useState({ w: 240, h: 46 });
+  const [boxSize, setBoxSize] = useState({ w: 280, h: 46 });
 
   if (prevTargetId !== target.id) {
     setPrevTargetId(target.id);
@@ -151,18 +148,9 @@ export default function ContextualToolbar({
   }
 
   const isSocket = target.partKey === "socket";
-  const isShellLike =
-    target.partKey === "shell" ||
-    target.partKey === "lid" ||
-    target.partKey === "skirt";
   const isArtLike = Boolean(target.artRef) || target.partKey.startsWith("art-");
   const hasMultiMatch = matchCounts.model > 1 || matchCounts.allModels > 1;
   const currentColor = override?.color ?? target.color ?? "#f472b6";
-  const tr = override?.transform ?? {};
-  const uniformScale = tr.scale ?? 1;
-  const sx = tr.scaleX ?? uniformScale;
-  const sy = tr.scaleY ?? uniformScale;
-  const sz = tr.scaleZ ?? uniformScale;
 
   useLayoutEffect(() => {
     const el = toolbarRef.current;
@@ -237,14 +225,6 @@ export default function ContextualToolbar({
     ].map((c) => c.toLowerCase())),
   ).slice(0, 14);
 
-  const dims = target.bounds
-    ? {
-        w: (target.bounds.max[0] - target.bounds.min[0]) * sx,
-        d: (target.bounds.max[1] - target.bounds.min[1]) * sy,
-        h: (target.bounds.max[2] - target.bounds.min[2]) * sz,
-      }
-    : null;
-
   const scopeBadgeText =
     activeScope === "all-models"
       ? `All (${matchCounts.allModels})`
@@ -253,6 +233,7 @@ export default function ContextualToolbar({
         : "1";
 
   const shellSize = designSize ?? 42;
+  const showArtScale = isArtLike && !isTraced && artScale !== undefined;
   const artPct = Math.round((artScale ?? 1) * 100);
 
   return (
@@ -455,165 +436,69 @@ export default function ContextualToolbar({
 
           {openTab === "size" && !isSocket && (
             <div className="space-y-3">
-              {isShellLike ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[11.5px] font-bold text-ink">Clicker Size</span>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono text-[10.5px] text-muted">{shellSize.toFixed(1)} mm</span>
-                      <button
-                        type="button"
-                        title="Reset size to 42 mm"
-                        onClick={() => emitEdit({ designSize: 42 } as PropertyPatch, true)}
-                        className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
-                      >
-                        <RotateCcw className="size-3" />
-                        <span>Reset</span>
-                      </button>
-                    </div>
-                  </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11.5px] font-bold text-ink">Clicker Size</span>
                   <div className="flex items-center gap-2">
-                    <input
-                      type="range"
-                      min={28}
-                      max={90}
-                      step={0.5}
-                      value={shellSize}
-                      onChange={(e) => emitEdit({ designSize: Number(e.target.value) } as PropertyPatch, false)}
-                      onPointerUp={commitSingleDrag}
-                      className="range flex-1"
-                    />
-                    <NumInput
-                      label="mm"
-                      value={shellSize}
-                      step={0.5}
-                      min={28}
-                      max={90}
-                      onChange={(v) => emitEdit({ designSize: v } as PropertyPatch, true)}
-                    />
+                    <span className="font-mono text-[10.5px] text-muted">{shellSize.toFixed(1)} mm</span>
+                    <button
+                      type="button"
+                      title="Reset size"
+                      onClick={() =>
+                        emitEdit(
+                          {
+                            designSize: 42,
+                            ...(showArtScale ? { artScale: 1 } : {}),
+                          },
+                          true,
+                        )
+                      }
+                      className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
+                    >
+                      <RotateCcw className="size-3" />
+                      <span>Reset</span>
+                    </button>
                   </div>
                 </div>
-              ) : (
-                <>
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11.5px] font-bold text-ink">Size &amp; Scale</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          title={proportional ? "Proportional scaling locked" : "Independent X/Y/Z scaling"}
-                          onClick={() => setProportional((p) => !p)}
-                          className={cx(
-                            "flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold transition",
-                            proportional
-                              ? "border-accent/50 bg-accent-soft text-accent"
-                              : "border-line bg-sunk text-ink-2",
-                          )}
-                        >
-                          {proportional ? <Link2 className="size-3" /> : <Unlink2 className="size-3" />}
-                          <span>{proportional ? "Uniform" : "Free"}</span>
-                        </button>
-                        <button
-                          type="button"
-                          title="Reset size & scale"
-                          onClick={() =>
-                            emitEdit(
-                              {
-                                transform: { scale: 1, scaleX: 1, scaleY: 1, scaleZ: 1 },
-                                ...(isArtLike && !isTraced && artScale !== undefined
-                                  ? { artScale: 1 }
-                                  : {}),
-                              } as PropertyPatch,
-                              true,
-                            )
-                          }
-                          className="flex items-center gap-1 rounded-md bg-sunk px-1.5 py-0.5 text-[10.5px] font-semibold text-ink-2 transition hover:bg-line hover:text-ink"
-                        >
-                          <RotateCcw className="size-3" />
-                          <span>Reset</span>
-                        </button>
-                      </div>
-                    </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="range"
+                    min={28}
+                    max={90}
+                    step={0.5}
+                    value={shellSize}
+                    onChange={(e) => emitEdit({ designSize: Number(e.target.value) }, false)}
+                    onPointerUp={commitSingleDrag}
+                    className="range flex-1"
+                  />
+                  <NumInput
+                    label="mm"
+                    value={shellSize}
+                    step={0.5}
+                    min={28}
+                    max={90}
+                    onChange={(v) => emitEdit({ designSize: v }, true)}
+                  />
+                </div>
+              </div>
 
-                    {proportional ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="range"
-                            min={0.4}
-                            max={2.0}
-                            step={0.05}
-                            value={uniformScale}
-                            onChange={(e) => emitEdit({ scale: Number(e.target.value) }, false)}
-                            onPointerUp={commitSingleDrag}
-                            className="range flex-1"
-                          />
-                          <NumInput
-                            label="×"
-                            value={uniformScale}
-                            step={0.05}
-                            min={0.2}
-                            max={3}
-                            onChange={(v) => emitEdit({ scale: v }, true)}
-                          />
-                        </div>
-                        {dims && (
-                          <div className="flex justify-between rounded-lg bg-sunk/70 px-2 py-1 font-mono text-[10.5px] text-muted">
-                            <span>W {dims.w.toFixed(1)}</span>
-                            <span>D {dims.d.toFixed(1)}</span>
-                            <span>H {dims.h.toFixed(1)} mm</span>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-3 gap-1.5">
-                        <NumInput
-                          label="X"
-                          value={sx}
-                          step={0.05}
-                          min={0.2}
-                          max={3}
-                          onChange={(v) => emitEdit({ scale: { x: v, y: sy, z: sz } }, true)}
-                        />
-                        <NumInput
-                          label="Y"
-                          value={sy}
-                          step={0.05}
-                          min={0.2}
-                          max={3}
-                          onChange={(v) => emitEdit({ scale: { x: sx, y: v, z: sz } }, true)}
-                        />
-                        <NumInput
-                          label="Z"
-                          value={sz}
-                          step={0.05}
-                          min={0.2}
-                          max={3}
-                          onChange={(v) => emitEdit({ scale: { x: sx, y: sy, z: v } }, true)}
-                        />
-                      </div>
-                    )}
+              {showArtScale && (
+                <div className="space-y-1.5 border-t border-line pt-2.5">
+                  <div className="flex items-center justify-between text-[11px] font-semibold text-ink-2">
+                    <span>Artwork size</span>
+                    <span className="font-mono">{artPct}%</span>
                   </div>
-
-                  {isArtLike && !isTraced && artScale !== undefined && (
-                    <div className="space-y-1.5 border-t border-line pt-2.5">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-ink-2">
-                        <span>Artwork size</span>
-                        <span className="font-mono">{artPct}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.4}
-                        max={2.0}
-                        step={0.05}
-                        value={artScale}
-                        onChange={(e) => emitEdit({ artScale: Number(e.target.value) } as PropertyPatch, false)}
-                        onPointerUp={commitSingleDrag}
-                        className="range"
-                      />
-                    </div>
-                  )}
-                </>
+                  <input
+                    type="range"
+                    min={0.4}
+                    max={1.6}
+                    step={0.05}
+                    value={artScale}
+                    onChange={(e) => emitEdit({ artScale: Number(e.target.value) }, false)}
+                    onPointerUp={commitSingleDrag}
+                    className="range"
+                  />
+                </div>
               )}
             </div>
           )}

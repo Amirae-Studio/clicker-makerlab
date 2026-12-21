@@ -1,6 +1,6 @@
 "use client";
 import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
-import { OrbitControls, ContactShadows } from "@react-three/drei";
+import { OrbitControls, ContactShadows, Edges } from "@react-three/drei";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Starter } from "@/lib/starters";
@@ -150,6 +150,7 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
   const metalness = mat?.metalness ?? (p.key === "sw-pins" ? 0.8 : 0);
   const clearcoat = mat?.clearcoat ?? (p.key === "sculpt-face" ? 0.55 : p.stage === "switch" ? 0.3 : 0.15);
   const opacity = mat?.opacity ?? 1;
+  const effectiveOpacity = isSelectedElement ? Math.min(opacity, 0.85) : opacity;
 
   const meshEl = (
     <mesh geometry={p.geo} visible={!override?.hide} castShadow receiveShadow userData={{ frame }}
@@ -179,7 +180,7 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
         document.body.style.cursor = "";
       }}>
       <meshPhysicalMaterial
-        key={`${clip.length}-${opacity < 1 ? "t" : "o"}`}
+        key={`${clip.length}-${effectiveOpacity < 1 ? "t" : "o"}`}
         color={color}
         roughness={roughness}
         metalness={metalness}
@@ -187,12 +188,13 @@ function PartMesh({ p, clip, api, picked, onPick, frame = false, onOpen, overrid
         emissiveIntensity={sel ? 0.18 : isHoveredElement ? 0.08 : 0}
         clearcoat={clearcoat}
         clearcoatRoughness={p.key === "sculpt-face" ? 0.3 : 0.6}
-        opacity={opacity}
-        transparent={opacity < 1}
+        opacity={effectiveOpacity}
+        transparent={effectiveOpacity < 1}
         side={THREE.DoubleSide}
         clippingPlanes={clip}
         clipShadows
       />
+      {isSelectedElement && <Edges threshold={15} color="#3b82f6" />}
     </mesh>
   );
 
