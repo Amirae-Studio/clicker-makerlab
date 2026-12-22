@@ -95,6 +95,8 @@ export interface Design {
   under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
   fit: { mxClearance: boolean; travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
   bed: string;
+  partColors?: Record<string, string>;
+  partSizes?: Record<string, number>;
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
@@ -153,6 +155,8 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.spots = Math.round(Math.max(0, Math.min(20, d.sculpt.spots)));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(24, d.sculpt.sprinkles)));
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
+  if (j.partColors && typeof j.partColors === "object") d.partColors = { ...j.partColors };
+  if (j.partSizes && typeof j.partSizes === "object") d.partSizes = { ...j.partSizes };
   return d;
 }
 

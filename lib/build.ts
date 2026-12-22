@@ -727,6 +727,26 @@ export function buildModel(inp: BuildInput): Model {
     } else warnings.push("The keychain loop cannot attach here. Move it along the wall or reduce the ring size.");
   }
 
+  if (d.partColors || d.partSizes) {
+    const center = new THREE.Vector3();
+    for (const p of parts) {
+      const overrideColor = d.partColors?.[p.key];
+      if (overrideColor) p.color = overrideColor;
+      const scale = d.partSizes?.[p.key];
+      if (scale && scale !== 1 && p.key.startsWith("sculpt-")) {
+        p.geo.computeBoundingBox();
+        if (p.geo.boundingBox) {
+          p.geo.boundingBox.getCenter(center);
+          p.geo.translate(-center.x, -center.y, -center.z);
+          p.geo.scale(scale, scale, scale);
+          p.geo.translate(center.x, center.y, center.z);
+          p.geo.computeBoundingBox();
+          p.geo.computeVertexNormals();
+        }
+      }
+    }
+  }
+
   const all = union(outline, union(lidOutline, charm));
   const ab = bounds(all) ?? ob;
   const box = new THREE.Box3();
