@@ -3,7 +3,7 @@ import { bounds, circle, extrude, mergeSimple, offset, scale, solid, transform, 
 import type { Part } from "./build";
 import type { Design } from "./types";
 import { collectibleProfile, sculptCollectible } from "./collectibles";
-import { isCollectible, type Starter } from "./starters";
+import { isCollectible, type IceCream, type Starter } from "./starters";
 
 import { contour, pillow, bead, cord, tau, turned, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
@@ -67,7 +67,7 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
     .54 * Math.sin(Math.PI * z / h) ** 2;
 }
 
-export function sculpt(id: Starter, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+export function sculpt(id: Exclude<Starter, IceCream>, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
   if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
   if (id === "paw" || id === "egg" || id === "macaron" || id === "panic" || id === "cat" || id === "mushroom")
     return sculptCharacter(id, lid, top, shellH, d);

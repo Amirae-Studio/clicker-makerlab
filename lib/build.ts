@@ -8,6 +8,8 @@ import {
 import { buildShell, bottomRadius, type TileSampler } from "./shell";
 import { bodyOutline } from "./characters";
 import { sculpt, starterOutline, wallProfile } from "./sculpt";
+import { FEET, iceShell, sculptIceCream } from "./iceCream";
+import { isIceCream } from "./starters";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
 import { colorOf, visibleLayers } from "./colors";
@@ -409,10 +411,14 @@ export function buildModel(inp: BuildInput): Model {
   const sculptedPocket = !!d.starter && !dome;
   const recessed = sculptedPocket || picture;
   const capH = dome ? 10 : recessed ? 0 : 4.2;
-  const optimized = d.fit.mxClearance;
+  // A cone narrows below the switch, so its foot is solid and the switch
+  // stands on top of it. That takes the socket with its own floor.
+  const cone = d.starter === "icecream";
+  const floor = d.under.floor + (cone ? FEET[d.sculpt.cone] * Math.max(1, ob.w / 38) : 0);
+  const optimized = d.fit.mxClearance || cone;
   const originalPlate = dome ? 12 : BASE2_PLATE;
   // Keep at least .16 mm between the end of the bore and the shell floor.
-  const plateZ = optimized ? Math.max(originalPlate, d.under.floor + 8.2) : originalPlate;
+  const plateZ = optimized ? Math.max(originalPlate, floor + 8.2) : originalPlate;
   const housingTop = (dome ? HOUSING_TOP : HOUSING_TOP_B2) + (plateZ - originalPlate);
   const capZ = housingTop + d.fit.seat;
   // Add height above either recessed stem so the cross stays seated.
@@ -424,7 +430,7 @@ export function buildModel(inp: BuildInput): Model {
   if (sculptedPocket && capZ - d.fit.travel + 4.35 < housingTop + .04)
     warnings.push("The recessed top may hit the switch housing on a full press. Raise the keycap seat or reduce press travel.");
   // Sculpted buttons slide inside the rim, even without the optional guide.
-  const rim = d.starter === "latte" ? 2.6 : d.starter === "macaron" ? -Math.min(2, lidT - .5) : d.starter === "egg" ? -.25 : .5;
+  const rim = cone ? 1.2 : d.starter === "latte" ? 2.6 : d.starter === "macaron" ? -Math.min(2, lidT - .5) : d.starter === "egg" ? -.25 : .5;
   // On an edge picture the cap itself guides the press. Its shoulder
   // ends level with the rim at full stroke, with the artwork still raised.
   const shellH = picture ? lidZ + lidT - MX_STROKE
@@ -537,7 +543,20 @@ export function buildModel(inp: BuildInput): Model {
     // Slicers give the overlap to the colours listed first in printGroups.
     regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + 0.02 + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
   }
-  if (d.starter) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
+  // A sculpted lid already runs inside the bore. Its guide needs only
+  // the requested extension, with room above the floor at full travel.
+  const stroke = Math.max(4.6, d.fit.travel);
+  // Fill only up to the socket rim. Keep the complete press path above
+  // that deck, even for a low seat or a long travel setting.
+  const sockTop = plateZ + (dome ? 6 : 1.4);
+  const deck = (d.shell.fill || cone) && models && fits(cavity, mech, mechA)
+    ? Math.min(sockTop - .02, lidZ - stroke - .45) : floor;
+  const floorZ = Math.max(floor, deck);
+  const boreRadius = (bounds(cavity)?.w ?? 0) / 2;
+  const socketReach = Math.max(...toPts(socketFoot[0]).map(([x, y]) => Math.hypot(x, y)));
+  const frame = { R: ob.w / 2, H: shellH, deck: floorZ, waist: Math.max(socketReach + 1.1, .39 * ob.w), base: floor - 1, bore: boreRadius };
+  if (isIceCream(d.starter)) parts.push(...sculptIceCream({ id: d.starter, lid: lidOutline, top: artTop, frame, travel: d.fit.travel, files: models?.iceCream }, d));
+  else if (d.starter) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
   const flush = d.relief.style === "inlay";
   for (const r of regions) {
     if (r.base && !raiseBase) continue; // already there: it is the top
@@ -569,19 +588,10 @@ export function buildModel(inp: BuildInput): Model {
     if (g) parts.push({ key: "riser", name: "Riser", geo: g, color: lidColor, stage: "lid", print: true });
   }
 
-  // A sculpted lid already runs inside the bore. Its guide needs only
-  // the requested extension, with room above the floor at full travel.
-  const stroke = Math.max(4.6, d.fit.travel);
-  // Fill only up to the socket rim. Keep the complete press path above
-  // that deck, even for a low seat or a long travel setting.
-  const sockTop = plateZ + (dome ? 6 : 1.4);
-  const deck = d.shell.fill && models && fits(cavity, mech, mechA)
-    ? Math.min(sockTop - .02, lidZ - stroke - .45) : d.under.floor;
-  const floorZ = Math.max(d.under.floor, deck);
   const extension = recessed && d.fit.guide
     ? Math.max(0, Math.min(d.fit.guideDepth, lidZ - stroke - floorZ - .6)) : 0;
   const requested = recessed ? extension : d.fit.travel + d.fit.guideDepth;
-  const guideH = d.shell.fill ? Math.max(0, Math.min(requested, lidZ - stroke - floorZ - .45)) : requested;
+  const guideH = d.shell.fill || cone ? Math.max(0, Math.min(requested, lidZ - stroke - floorZ - .45)) : requested;
   /* ---------- inner wall: hangs under the top and slides down inside the base ---------- */
   const joinToLid: THREE.BufferGeometry[] = [];
   if (d.fit.guide) {
@@ -620,7 +630,7 @@ export function buildModel(inp: BuildInput): Model {
     }
     if (optimized) {
       const block = foot([0, 0]);
-      const geo = place(mxSocket(block, plateZ, dome, sock), mech[0], mech[1], 0, 1, mxAngle(mechA, dome));
+      const geo = place(mxSocket(block, plateZ, dome, sock, cone ? floor - 1 : 0), mech[0], mech[1], 0, 1, mxAngle(mechA, dome));
       parts.push({ key: "socket", name: "Switch socket (MX clearance)", geo, color: d.colors.shell, stage: "shell", print: true });
     } else if (dome) parts.push({ key: "socket", name: "Switch socket (base)", geo: place(models.socket, mech[0], mech[1], 0, sock, mechA), color: d.colors.shell, stage: "shell", print: true });
     else {
@@ -649,10 +659,9 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- underside engraving + feet ---------- */
   const under: Paths[] = [];
   // keep engraving and feet on the flat part of the underside
-  const profile = wallProfile(d.starter, shellH, wall, d.sculpt);
+  const profile = isIceCream(d.starter) ? iceShell(d.starter, frame, d.sculpt).relief : wallProfile(d.starter, shellH, wall, d.sculpt);
   // Preserve the socket at its widest corner, including a hand-moved switch.
-  const boreRadius = (bounds(cavity)?.w ?? 0) / 2;
-  const spare = boreRadius - Math.max(...toPts(socketFoot[0]).map(([x, y]) => Math.hypot(x, y))) - .55;
+  const spare = boreRadius - socketReach - .55;
   const bowl = d.starter === "latte" || d.starter === "bunny" ? {
     depth: Math.max(0, Math.min(spare, d.starter === "latte" ? 7 : 2.8)),
     height: lidZ - stroke - extension - .45, inner: true,
@@ -660,8 +669,8 @@ export function buildModel(inp: BuildInput): Model {
     depth: (d.sculpt.pan ? .36 : d.sculpt.white === "Round" ? .23 : .11) * boreRadius,
     height: shellH, inner: false,
   } : undefined;
-  const taper = Math.max(0, -(profile?.(0, 0, 0) ?? 0)) + (bowl?.depth ?? 0);
-  const engraveZone = offset(outline, -Math.max(1.6, bottomRadius(d.shell.softBottom, shellH, wall, d.under.floor) + taper + 0.6));
+  const taper = Math.max(0, -(profile?.(ob.w / 2, 0, 0) ?? 0)) + (bowl?.depth ?? 0);
+  const engraveZone = offset(outline, -Math.max(1.6, bottomRadius(d.shell.softBottom, shellH, wall, floor) + taper + 0.6));
   const underTexts = textGeo.filter((t) => t.surface === "underside").map((t) => mirrorX(t.paths));
   if (d.under.text.trim()) {
     const f = fonts.get(d.under.font);
@@ -701,13 +710,15 @@ export function buildModel(inp: BuildInput): Model {
     // Overlap the solid outer socket wall slightly so rounding during
     // export cannot leave a slit. Stop .02 mm below the rim to avoid
     // overlapping top faces while leaving the switch and pin bores open.
-    fill: floorZ > d.under.floor ? { height: floorZ, pocket: offset(socketFoot, -.15)[0] } : undefined,
-    height: shellH, wall, floor: d.under.floor, texture: d.shell.texture === "custom" && !tile ? "smooth" : d.shell.texture, depth: d.shell.depth,
+    fill: floorZ > floor ? { height: floorZ, pocket: offset(socketFoot, -.15)[0] } : undefined,
+    height: shellH, wall, floor, texture: d.shell.texture === "custom" && !tile ? "smooth" : d.shell.texture, depth: d.shell.depth,
     period: d.shell.period, twist: d.shell.twist, soft: d.shell.soft, softBottom: d.shell.softBottom,
     band: d.shell.band ? d.shell.bandHeight : creamBand ? d.sculpt.filling : 0,
     tabPocket: magnet.length ? { contour: magnet[0], depth: 2.1 } : undefined,
     recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
     tile, rows: d.shell.custom.rows, relief: profile, detail: d.shell.detail,
+    // The cone surface already leaves a safe wall around the bore and socket.
+    core: cone ? () => -Infinity : undefined, radial: isIceCream(d.starter), grain: isIceCream(d.starter) ? .32 : undefined,
     grid: { gap: d.shell.custom.gap, offset: d.shell.custom.offset, shift: d.shell.custom.shift },
     scatter: d.shell.custom.scatter ? { amount: d.shell.custom.amount, spin: d.shell.custom.spin, sizeMix: d.shell.custom.sizeMix, seed: d.shell.custom.seed } : null,
   });
@@ -720,7 +731,7 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- keychain charm ---------- */
   let charm: Paths = [];
   if (d.charm.on) {
-    const loop = keychain(outline, cavity, d, shellH, texDepth, bowl);
+    const loop = keychain(outline, cavity, d, shellH, texDepth + (isIceCream(d.starter) ? .9 : 0), bowl, cone ? floorZ + 5 : 0);
     if (loop) {
       charm = loop.footprint;
       parts.push({ key: "charm", name: "Keychain loop", geo: loop.geo, color: d.colors.charm, stage: "shell", print: true });

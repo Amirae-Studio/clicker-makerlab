@@ -9,13 +9,15 @@ import "tsx";
 const { buildModel } = await import("../lib/build.ts");
 const { area, bounds, offset, subtract, inside, sliceMesh, intersect } = await import("../lib/geom.ts");
 const { loadModels } = await import("../lib/models.ts");
+const { loadIceCream } = await import("../lib/iceCreamModels.ts");
 const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
 const { STARTER_IDS } = await import("../lib/starters.ts");
 const { export3mf, exportStlZip, printGroups } = await import("../lib/export3mf.ts");
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async file => new Response(readFileSync("public" + file));
-const models = await loadModels().finally(() => { globalThis.fetch = originalFetch; });
+const models = await loadModels();
+models.iceCream = await loadIceCream(starterDesign("icecream")).finally(() => { globalThis.fetch = originalFetch; });
 const build = design => buildModel({ design, art: null, artGeo: null, fonts: new Map(), models, lockedOutline: null, tile: null });
 
 // Match the 3MF writer's precision. Closed parts have two oppositely

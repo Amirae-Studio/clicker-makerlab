@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber"
 import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { COLLECTIBLES, isCollectible, type Starter } from "@/lib/starters";
+import { COLLECTIBLES, ICE_CREAMS, isCollectible, isIceCream, type Starter } from "@/lib/starters";
 import type { Model, Part, Stage } from "@/lib/build";
 import { CherrySwitch } from "./CherrySwitch";
 import { switches, type SwitchName } from "@/lib/clickSound";
@@ -195,7 +195,8 @@ function Scene({ model, starter, glow, opts, hardware, mxName, selected, onSelec
   const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
   const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "palette" || focus === "project" || focus === "shape");
-  const direction: View["dir"] = isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
+  const direction: View["dir"] = isIceCream(starter) ? [.17, Math.tan(ICE_CREAMS[starter].elevation * Math.PI / 180), 1]
+    : isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
     : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
     : starter === "macaron" ? [.18, .63, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
   const frame = (p: Part) => !!apart || showStarter || !!view?.frame(p.key, p.stage);

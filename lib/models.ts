@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { prepareRecess } from "./recessedLid";
+import type { SculptFiles } from "./iceCreamModels";
 
 /** The supplied clicker mechanism parts (public/models). */
 export interface MechModels {
@@ -9,9 +10,11 @@ export interface MechModels {
   slimSocket: THREE.BufferGeometry; // clicker-base2: switch-shaped hole, cut out of the stem-set socket
   recess: THREE.BufferGeometry; // clicker-top3: recessed cross and housing pocket
   stem: THREE.BufferGeometry;     // clicker-top2: 6 mm cross-stem plug
+  /** ice cream and toppings baked in Blender, loaded only for those starters */
+  iceCream?: SculptFiles;
 }
 
-const FILES: Record<keyof MechModels, string> = {
+const FILES: Record<Exclude<keyof MechModels, "iceCream">, string> = {
   socket: "/models/clicker-base.stl",
   dome: "/models/clicker-top.stl",
   slimSocket: "/models/clicker-base2.stl",
@@ -26,7 +29,7 @@ export function loadModels(): Promise<MechModels> {
   pending ??= (async () => {
     const loader = new STLLoader();
     const out = {} as MechModels;
-    await Promise.all((Object.keys(FILES) as (keyof MechModels)[]).map(async (k) => {
+    await Promise.all((Object.keys(FILES) as (keyof typeof FILES)[]).map(async (k) => {
       const response = await fetch(FILES[k]);
       if (!response.ok) throw new Error(`Could not load ${FILES[k]}`);
       const g = loader.parse(await response.arrayBuffer());

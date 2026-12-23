@@ -1,7 +1,7 @@
 "use client";
 import dynamic from "next/dynamic";
 import Image from "next/image";
-import { isCollectible, STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
+import { isCollectible, isIceCream, STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
 import { useRef, useState } from "react";
 import { Box, Check, Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
 import type { Design } from "@/lib/types";
@@ -165,11 +165,11 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
               ) : gallery === "models" ? (
                 <>
                   <p className="text-xs text-ink-2">Choose a complete clicker to replace this design. You can undo the change.</p>
-                  {["Collectible characters", "More 3D clickers"].map((heading, group) => (
+                  {["Ice cream clickers", "Collectible characters", "More 3D clickers"].map((heading, group) => (
                     <section key={heading} className="space-y-2">
                       <h3 className="text-[13px] font-bold">{heading}</h3>
                       <div className="grid grid-cols-2 gap-2">
-                        {STARTER_IDS.filter(id => isCollectible(id) === (group === 0)).map(id => {
+                        {STARTER_IDS.filter(id => (isIceCream(id) ? 0 : isCollectible(id) ? 1 : 2) === group).map(id => {
                           const item = STARTERS[id];
                           return (
                             <button key={id} type="button" aria-pressed={starter === id} onClick={() => {

@@ -77,11 +77,13 @@ function frame(outline: Paths, angle: number, radius: number) {
   return { centre: points[index], angle: Math.cos(normal - angle) > .5 ? normal : angle };
 }
 
-export function keychain(outline: Paths, cavity: Paths, d: Design, shellH: number, texture: number, bowl?: ShellOpts["bowl"]) {
+export function keychain(outline: Paths, cavity: Paths, d: Design, shellH: number, texture: number, bowl?: ShellOpts["bowl"], lowest = 0) {
   const { ring, hole, thick, lift } = d.charm;
   const limit = shellH - (d.shell.skirt ? d.fit.travel + 2.2 : .4);
   const thickness = Math.min(thick, limit);
-  const raised = Math.max(0, limit - thickness) * lift;
+  // A cone is too narrow below its cup, so the slider covers the cup only.
+  const start = Math.max(0, Math.min(lowest, limit - thickness));
+  const raised = start + Math.max(0, limit - thickness - start) * lift;
   // For a low loop on a cup or pot, anchor to the bore where the top of
   // the loop meets the wall. Below this height the vessel only gets narrower.
   if (bowl?.inner) {

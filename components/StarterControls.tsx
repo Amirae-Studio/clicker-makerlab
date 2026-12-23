@@ -1,12 +1,14 @@
 "use client";
 import { Shuffle } from "lucide-react";
-import { BILLS, FRUITS, GILLS, HATS, TOPPER_COLORS, TOPPERS, ACCESSORIES, BREEDS, CAPS, EXPRESSIONS, FLAVOURS, STEMS, type SculptOptions, type Starter } from "@/lib/starters";
+import { CONE_COLORS, CONES, ICE_EXPRESSIONS, ICE_FLAVOURS, RECIPES, SAUCE_COLORS, SAUCES, SCOOPS, TOPPINGS, BILLS, FRUITS, GILLS, HATS, TOPPER_COLORS, TOPPERS, ACCESSORIES, BREEDS, CAPS, EXPRESSIONS, FLAVOURS, STEMS, type SculptOptions, type Starter } from "@/lib/starters";
 import type { Design } from "@/lib/types";
 import type { SetD } from "./panels";
 import { Btn, Label, Slider, Toggle, cx } from "./ui";
 
 type Palette = Partial<Record<keyof Design["colors"], string>>;
 export const starterColours: Partial<Record<Starter, Palette>> = {
+  icecream: { shell: "Cone", lid: "Ice cream", extra: "Second flavour", cream: "Third scoop and whip", trim: "Sauce and chocolate", accent: "Cherry, sprinkles and stripes", sprinkle: "More sprinkles", leaf: "Stalk and leaves", wafer: "Wafer roll", detail: "Face" },
+  melted: { shell: "Ice cream", lid: "Cone", detail: "Face", accent: "Cheeks", cream: "Eye highlights" },
   capybara: { shell: "Fur", lid: "Topper", trim: "Muzzle and ears", detail: "Face", cream: "Highlights", accent: "Cheeks", extra: "Topper details" },
   turtle: { shell: "Turtle", lid: "Fruit", trim: "Rind and scales", extra: "Seeds and segments", detail: "Face", cream: "Highlights", accent: "Cheeks" },
   frog: { shell: "Lily pad", lid: "Frog", cream: "Eyes", detail: "Expression", accent: "Flower and blush", trim: "Crown and pollen", extra: "Jewel" },
@@ -40,6 +42,8 @@ const pick = <T,>(items: readonly T[]) => items[Math.floor(Math.random() * items
 const colours = ["#ed4456", "#bb8ef7", "#ff933e", "#24b1a0", "#ee7aa7", "#6091e6"];
 const breeds = Object.keys(BREEDS) as (keyof typeof BREEDS)[];
 const tubs = { Sky: "#9dc5ff", Mint: "#82d4bd", Rose: "#f6a3c1", Lemon: "#f6cd65", Lilac: "#b7a2ef" };
+const scoops = Object.keys(ICE_FLAVOURS) as (keyof typeof ICE_FLAVOURS)[];
+const sauces = Object.keys(SAUCE_COLORS) as (keyof typeof SAUCE_COLORS)[];
 const flavours = Object.keys(FLAVOURS) as (keyof typeof FLAVOURS)[];
 
 export function StarterControls({ d, set }: { d: Design; set: SetD }) {
@@ -54,7 +58,54 @@ export function StarterControls({ d, set }: { d: Design; set: SetD }) {
       aria-label={title} onChange={e => update({ label: e.target.value.toUpperCase().replace(/[^A-Z0-9 !?-]/g, "") })}
       className="mt-1.5 w-full rounded-xl border border-line bg-sunk px-3 py-2 text-sm font-bold tracking-wide text-ink focus:border-accent focus:outline-none" />
   </label>;
+  const flavour = (label: string, key: "lid" | "extra" | "cream" | "shell") => <Choices label={label} items={scoops}
+    swatch={v => ICE_FLAVOURS[v]} value={scoops.find(v => ICE_FLAVOURS[v] === c[key])}
+    change={v => update({}, { [key]: ICE_FLAVOURS[v], ...(key === "shell" && { charm: ICE_FLAVOURS[v] }) })} />;
+  const serve = (name: string) => {
+    const { cone, scoop, first, second, third, ...rest } = RECIPES[name];
+    update({ twoTone: false, sauce: "None", topping: "None", jimmies: 0, dippedRim: false, face: "None", ...rest, cone, scoop }, {
+      shell: CONE_COLORS[cone], charm: CONE_COLORS[cone], lid: ICE_FLAVOURS[first],
+      extra: ICE_FLAVOURS[second ?? "Vanilla"], cream: third ? ICE_FLAVOURS[third] : "#fffaf0", trim: SAUCE_COLORS.Chocolate, accent: "#e3263f",
+    });
+  };
+  const mixed = s.scoop === "Double scoop" || s.scoop === "Trio";
+  const piped = s.scoop === "Soft serve" || s.scoop === "Twist";
   switch (id) {
+    case "icecream": return <>
+      <Choices label="Recipes" items={Object.keys(RECIPES)} swatch={v => ICE_FLAVOURS[RECIPES[v].first]} change={serve} />
+      <Btn className="w-full" onClick={() => {
+        const scoop = pick(SCOOPS), cone = pick(CONES), [first, second, third] = [...scoops].sort(() => Math.random() - .5);
+        update({
+          scoop, cone, twoTone: Math.random() < .5, sauce: pick(SAUCES), topping: pick(TOPPINGS), dippedRim: Math.random() < .3,
+          jimmies: pick([0, 0, 16, 28, 40]), face: pick(["None", "None", "Happy", "Sleepy", "Excited", "Silly"] as const),
+        }, {
+          shell: CONE_COLORS[cone], charm: CONE_COLORS[cone], lid: ICE_FLAVOURS[first], extra: ICE_FLAVOURS[second],
+          cream: scoop === "Trio" ? ICE_FLAVOURS[third] : "#fffaf0", trim: SAUCE_COLORS[pick(sauces)],
+        });
+      }}>
+        <Shuffle className="size-4" /> Surprise me
+      </Btn>
+      <Choices label="Cone" items={CONES} value={s.cone} swatch={v => CONE_COLORS[v]}
+        change={cone => update({ cone }, { shell: CONE_COLORS[cone], charm: CONE_COLORS[cone] })} />
+      <Toggle label="Chocolate-dipped rim" checked={s.dippedRim} onChange={dippedRim => update({ dippedRim })} />
+      <Choices label="Ice cream shape" items={SCOOPS} value={s.scoop} change={scoop => update({ scoop })} />
+      {flavour(s.scoop === "Double scoop" ? "Bottom flavour" : s.scoop === "Trio" ? "Front flavour" : "Flavour", "lid")}
+      {piped && <Toggle label="Two-flavour swirl" checked={s.twoTone} onChange={twoTone => update({ twoTone })} />}
+      {(mixed || (piped && s.twoTone)) && flavour(s.scoop === "Double scoop" ? "Top flavour" : s.scoop === "Trio" ? "Right flavour" : "Second flavour", "extra")}
+      {s.scoop === "Trio" && flavour("Left flavour", "cream")}
+      <Choices label="Sauce" items={SAUCES} value={s.sauce} change={sauce => update({ sauce })} />
+      {(s.sauce !== "None" || s.dippedRim) && <Choices label="Sauce flavour" items={sauces} swatch={v => SAUCE_COLORS[v]}
+        value={sauces.find(v => SAUCE_COLORS[v] === c.trim)} change={v => update({}, { trim: SAUCE_COLORS[v] })} />}
+      <Choices label="Topping" items={TOPPINGS} value={s.topping} change={topping => update({ topping })} />
+      <Slider label="Sprinkles" value={s.jimmies} min={0} max={60} step={1} def={26} onChange={n => update({ jimmies: Math.round(n) })} />
+      <Choices label={piped ? "Face on the cone" : "Face on the scoop"} items={ICE_EXPRESSIONS} value={s.face} change={face => update({ face })} />
+    </>;
+    case "melted": return <>
+      {flavour("Flavour", "shell")}
+      <Choices label="Expression" items={ICE_EXPRESSIONS} value={s.face} change={face => update({ face })} />
+      <Choices label="Cone" items={CONES} value={s.cone} swatch={v => CONE_COLORS[v]} change={cone => update({ cone }, { lid: CONE_COLORS[cone] })} />
+      <Slider label="Cone lean" unit="°" value={s.lean} min={0} max={16} step={1} def={11} onChange={lean => update({ lean })} />
+    </>;
     case "capybara": return <>
       <Choices label="Pressable topper" items={TOPPERS} value={s.topper} swatch={v => TOPPER_COLORS[v][0]}
         change={topper => {

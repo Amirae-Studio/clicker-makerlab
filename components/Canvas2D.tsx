@@ -33,7 +33,15 @@ function projectDetail({ geo }: Part) {
     const e = pos.getX(i + 2), f = pos.getY(i + 2);
     if ((c - a) * (f - b) > (d - b) * (e - a)) triangles.push([[a, b], [c, d], [e, f]]);
   }
-  return toSvgD(fromPoints(triangles));
+  // Joining small groups first is several times faster on dense sculpts.
+  let groups: Paths[] = [];
+  for (let i = 0; i < triangles.length; i += 400) groups.push(fromPoints(triangles.slice(i, i + 400)));
+  while (groups.length > 1) {
+    const joined: Paths[] = [];
+    for (let i = 0; i < groups.length; i += 4) joined.push(union(groups.slice(i, i + 4).flat()));
+    groups = joined;
+  }
+  return toSvgD(groups[0] ?? []);
 }
 
 /** Flat top-down editor: drag lettering, artwork and the switch around. */

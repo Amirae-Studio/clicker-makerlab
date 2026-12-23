@@ -9,6 +9,41 @@ export const COLLECTIBLES = {
 export type Collectible = keyof typeof COLLECTIBLES;
 export const isCollectible = (id: string | null | undefined): id is Collectible => !!id && Object.hasOwn(COLLECTIBLES, id);
 
+export const ICE_CREAMS = {
+  icecream: { name: "Ice Cream", size: 38, shell: "#e2ab62", lid: "#ff9db8", background: "#fff0dc", trim: "#5b2f1f", accent: "#e3263f", cream: "#fffaf0", extra: "#fff3dc", elevation: 15 },
+  melted: { name: "Melted Cone", size: 44, shell: "#a9def0", lid: "#e2ab62", background: "#e3f5fb", trim: "#5b2f1f", accent: "#ff8e9c", cream: "#fffaf0", extra: "#fff3dc", elevation: 17 },
+} as const;
+export type IceCream = keyof typeof ICE_CREAMS;
+export const isIceCream = (id: string | null | undefined): id is IceCream => !!id && Object.hasOwn(ICE_CREAMS, id);
+
+export const CONES = ["Cake cone", "Waffle cone", "Sugar cone", "Waffle bowl", "Paper cup"] as const;
+export const CONE_COLORS: Record<typeof CONES[number], string> = {
+  "Cake cone": "#e2ab62", "Waffle cone": "#cf8b43", "Sugar cone": "#b9713a", "Waffle bowl": "#d99a50", "Paper cup": "#fff8f0",
+};
+export const SCOOPS = ["Soft serve", "Twist", "Scoop", "Double scoop", "Trio"] as const;
+export const SAUCES = ["None", "Dipped", "Drizzle"] as const;
+export const TOPPINGS = ["None", "Cherry", "Whip and cherry", "Strawberry", "Wafer roll", "Chocolate flake", "Cookie"] as const;
+export const ICE_FLAVOURS = {
+  Vanilla: "#fff3dc", Strawberry: "#ff9db8", Chocolate: "#7a4630", Mint: "#a5e3c4",
+  Blueberry: "#a9a0ec", Mango: "#ffc043", Bubblegum: "#a9def0", Matcha: "#a9c46c",
+} as const;
+export const SAUCE_COLORS = { Chocolate: "#5b2f1f", Caramel: "#c9782b", Berry: "#c22750", White: "#fffaf0" } as const;
+
+type Recipe = {
+  cone: typeof CONES[number]; scoop: typeof SCOOPS[number]; first: keyof typeof ICE_FLAVOURS; second?: keyof typeof ICE_FLAVOURS; third?: keyof typeof ICE_FLAVOURS;
+  twoTone?: boolean; sauce?: typeof SAUCES[number]; topping?: typeof TOPPINGS[number]; jimmies?: number; dippedRim?: boolean; face?: typeof ICE_EXPRESSIONS[number];
+};
+export const RECIPES: Record<string, Recipe> = {
+  "Strawberry whip": { cone: "Cake cone", scoop: "Soft serve", first: "Strawberry", jimmies: 26 },
+  "Choc-vanilla twist": { cone: "Waffle cone", scoop: "Twist", first: "Vanilla", second: "Chocolate", twoTone: true },
+  "Classic vanilla": { cone: "Cake cone", scoop: "Soft serve", first: "Vanilla" },
+  "Mint choc chip": { cone: "Waffle cone", scoop: "Scoop", first: "Mint", sauce: "Drizzle", topping: "Cookie", dippedRim: true },
+  "Cherry double": { cone: "Sugar cone", scoop: "Double scoop", first: "Mint", second: "Strawberry", sauce: "Dipped", topping: "Cherry", jimmies: 20 },
+  "Sundae bowl": { cone: "Waffle bowl", scoop: "Trio", first: "Strawberry", second: "Chocolate", third: "Vanilla", sauce: "Drizzle", topping: "Whip and cherry", jimmies: 16 },
+  "Blueberry buddy": { cone: "Paper cup", scoop: "Scoop", first: "Blueberry", topping: "Wafer roll", face: "Happy" },
+  "Flake 99": { cone: "Cake cone", scoop: "Soft serve", first: "Vanilla", topping: "Chocolate flake" },
+};
+
 export const TOPPERS = ["Orange", "Duck", "Mushroom", "Frog", "Hat", "Mini capybara"] as const;
 export const TOPPER_COLORS = {
   Orange: ["#ff9826","#72a846"], Duck: ["#ffd94c","#ff822b"], Mushroom: ["#ef4553","#864934"],
@@ -25,6 +60,7 @@ export const GILLS = ["Feathery", "Petal", "Frilly"] as const;
 export const BILLS = ["Smile", "Quack", "Pout"] as const;
 
 export const STARTERS = {
+  ...ICE_CREAMS,
   ...COLLECTIBLES,
   paw: { name: "Squishy Paw", size: 46, shell: "#fff1dd", lid: "#ff8ea8", background: "#ffe1eb" },
   macaron: { name: "Macaron", size: 44, shell: "#f995b0", lid: "#f995b0", background: "#ffe4d6" },
@@ -43,6 +79,7 @@ export type Starter = keyof typeof STARTERS;
 export const STARTER_IDS = Object.keys(STARTERS) as Starter[];
 
 export const EXPRESSIONS = ["Happy", "Sleepy", "Excited", "Grumpy", "Shy", "Silly", "Minimal", "None"] as const;
+export const ICE_EXPRESSIONS = ["None", "Happy", "Sad", "Shocked", "Sleepy", "Excited", "Grumpy", "Silly"] as const;
 export const FLAVOURS = {
   Strawberry: ["#f995b0", "#fff4da"], Pistachio: ["#9ac978", "#fff4da"],
   Blueberry: ["#aa91ed", "#f2dcff"], Lemon: ["#ffd45c", "#fff6dc"],
@@ -60,7 +97,15 @@ export const STEMS = ["Straight", "Tapered", "Chubby"] as const;
 export const ACCESSORIES = ["None", "Flower", "Leaf", "Crown", "Bow"] as const;
 
 export interface SculptOptions {
-  face: typeof EXPRESSIONS[number];
+  face: typeof EXPRESSIONS[number] | typeof ICE_EXPRESSIONS[number];
+  cone: typeof CONES[number];
+  scoop: typeof SCOOPS[number];
+  sauce: typeof SAUCES[number];
+  topping: typeof TOPPINGS[number];
+  twoTone: boolean;
+  dippedRim: boolean;
+  jimmies: number;
+  lean: number;
   animal: "Cat" | "Dog" | "Bear";
   pad: "Bean" | "Round" | "Heart";
   claws: boolean;
@@ -107,4 +152,6 @@ export const DEFAULT_SCULPT: SculptOptions = {
   bubbles: 9, water: 2, hat: "None", bill: "Smile",
   gills: "Feathery", freckles: true, pumpkin: true, glow: false,
   spots: 12, spotSize: 7.5, accessory: "None", magnet: false,
+  cone: "Cake cone", scoop: "Soft serve", sauce: "None", topping: "None",
+  twoTone: false, dippedRim: false, jimmies: 0, lean: 11,
 };

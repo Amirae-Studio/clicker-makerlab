@@ -697,8 +697,9 @@ export function TolerancePanel({ d, set, model, art }: PanelProps) {
             </button>
           ))}
         </div>
-        <Toggle label="Cherry MX clearance" checked={f.mxClearance} onChange={mxClearance => up({ mxClearance })}
-          tip="Shapes the socket around the MX pins and clips, raises it above the floor and trims the button underside. Export checks the fit again." />
+        {/* a cone stands its switch on a solid foot, which always uses the MX socket */}
+        {d.starter !== "icecream" && <Toggle label="Cherry MX clearance" checked={f.mxClearance} onChange={mxClearance => up({ mxClearance })}
+          tip="Shapes the socket around the MX pins and clips, raises it above the floor and trims the button underside. Export checks the fit again." />}
         <Toggle label="Auto-grow to fit the switch" checked={f.autoGrow} onChange={(v) => up({ autoGrow: v })}
           tip="When a shape is too small or too thin for the switch socket, the clicker grows a little by itself instead of showing an error." />
       </Section>

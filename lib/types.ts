@@ -1,4 +1,4 @@
-import { COLLECTIBLES, isCollectible, DEFAULT_SCULPT, type SculptOptions, STARTERS, STARTER_IDS, type Starter } from "./starters";
+import { COLLECTIBLES, ICE_CREAMS, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
 
@@ -86,7 +86,7 @@ export interface Design {
       /** lined up: mm between tiles, and every other column (or row) shifted by this share of a tile */
       gap: number; offset: number; shift: "cols" | "rows" };
   };
-  colors: { extra: string; shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string; detail: string; accent: string; cream: string; trim: string };
+  colors: { extra: string; shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string; detail: string; accent: string; cream: string; trim: string; wafer: string; leaf: string; sprinkle: string };
   relief: { style: ReliefStyle; height: number; step: number; lid: number; edgeLid: number; stemPad: boolean; bevel: number; inset: number;
     /** the picture's main colour becomes the button top itself (hug shapes only) */
     base: boolean };
@@ -107,7 +107,7 @@ export const DEFAULT_DESIGN: Design = {
     texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, band: false, bandHeight: 3, skirt: false, fill: false, detail: 2,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0, scatter: false, amount: 0.5, spin: 180, sizeMix: 0.3, seed: 1, gap: 0, offset: 0, shift: "cols" },
   },
-  colors: { extra: "#ffc651", shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto", detail: "#302132", accent: "#ff8093", cream: "#fffaf1", trim: "#bd5a25" },
+  colors: { extra: "#ffc651", shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto", detail: "#302132", accent: "#ff8093", cream: "#fffaf1", trim: "#bd5a25", wafer: "#e5b063", leaf: "#5a9a46", sprinkle: "#ffd43b" },
   relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, edgeLid: 6.83, stemPad: true, bevel: 0.6, inset: 0, base: true },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
@@ -151,6 +151,8 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.bubbles = Math.round(Math.max(0, Math.min(16, d.sculpt.bubbles)));
   d.sculpt.water = Math.max(1, Math.min(4, d.sculpt.water));
   d.sculpt.spots = Math.round(Math.max(0, Math.min(20, d.sculpt.spots)));
+  d.sculpt.jimmies = Math.round(Math.max(0, Math.min(60, d.sculpt.jimmies)));
+  d.sculpt.lean = Math.max(0, Math.min(16, d.sculpt.lean));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(24, d.sculpt.sprinkles)));
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
   return d;
@@ -169,12 +171,13 @@ export const STARTER_GAP = .4;
 export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
   const { size, shell, lid } = STARTERS[id];
   const d = DEFAULT_DESIGN;
-  const wall = id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : 2.2;
-  const character = isCollectible(id) ? COLLECTIBLES[id] : null;
+  const wall = id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
+  const character = isCollectible(id) ? COLLECTIBLES[id] : isIceCream(id) ? ICE_CREAMS[id] : null;
   const loop = !["latte", "panic", "mushroom", "cat"].includes(id);
   return {
     ...d, starter: id, bed: current.bed,
-    sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "" },
+    sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "",
+      ...(id === "icecream" && { face: "None", jimmies: 26 }), ...(id === "melted" && { face: "Shocked" }) },
     shape: { ...d.shape, size },
     colors: {
       ...d.colors, plate: current.colors.plate, shell, lid, charm: shell,
@@ -188,8 +191,8 @@ export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
     },
     shell: { ...d.shell, wall, extra: id === "capybara" ? 6 : 0, soft: id === "latte" ? 2.3 : 1.35,
       softBottom: id === "turtle" ? 2 : id === "latte" || id === "macaron" ? 3 : id === "egg" || id === "paw" ? 4 : 1.6 },
-    charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "macaron" ? 165 : 90,
-      ring: 4.4, lift: character ? .65 : id === "macaron" ? .77 : 1 },
+    charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "macaron" || id === "icecream" ? 165 : 90,
+      ring: 4.4, lift: id === "icecream" ? 1 : id === "melted" ? .5 : character ? .65 : id === "macaron" ? .77 : 1 },
     fit: { ...d.fit, mxClearance: !!character, guide: false, skirtGap: STARTER_GAP },
   };
 }
