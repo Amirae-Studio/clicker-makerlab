@@ -119,6 +119,7 @@ export default function Studio() {
   /** a click on the picture: pick that piece (Shift/Ctrl-click or "Select more" adds to the selection) */
   const onPick = (hit: PickHit | null) => {
     if (!hit || !art || !model?.artMap) { if (!multi) closePick(); return; }
+    setSelectedPart(null);
     const add = multi || !!hit.add;
     const keep = add ? pick : [];
     // drop edits that never changed anything (keeps the list short), but keep what stays selected
@@ -287,7 +288,7 @@ export default function Studio() {
         ? { label: "Depth", value: design.relief.edgeLid, min: 6.8, max: 10, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, relief: { ...d.relief, edgeLid: v } })) }
         : { label: "Height", value: design.relief.lid, min: 1, max: 8, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, relief: { ...d.relief, lid: v } })) })
       : selectedPart === "shell"
-        ? { label: "Wall", value: design.shell.wall, min: 1, max: 6, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, shell: { ...d.shell, wall: v } })) }
+        ? { label: "Size", value: design.shape.size, min: 28, max: 90, step: 0.5, onChange: (v: number) => setDesign((d) => ({ ...d, shape: { ...d.shape, size: v } })) }
         : selectedPart === "band"
           ? { label: "Height", value: design.shell.bandHeight, min: 1, max: 10, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, shell: { ...d.shell, bandHeight: v } })) }
           : selectedPart === "charm"

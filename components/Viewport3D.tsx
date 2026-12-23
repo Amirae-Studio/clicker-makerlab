@@ -71,16 +71,30 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => ak.piece === q.piece && ak.idx === q.idx));
   const isPicked = ak !== null && !!picked?.length && picked[picked.length - 1].idx === ak.idx && picked[picked.length - 1].piece === ak.piece;
+  const active = picked?.length ? isPicked : selectedPart === p.key;
   const tool = p.key.startsWith("sculpt-") ? "colors" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
   const selectable = !tid && ci === null && (!!opens || (!!onPartSelect && p.print && p.stage !== "support"));
-  const showBar = (selectedPart === p.key || isPicked) && !!(partColor || partSize);
+  const showBar = active && !!(partColor || partSize);
+  const { wireGeo, isSmall } = useMemo(() => {
+    if (!active) return { wireGeo: null, isSmall: false };
+    p.geo.computeBoundingBox();
+    const b = p.geo.boundingBox;
+    const small = !!b && Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) < 18;
+    let geo: THREE.BufferGeometry = new THREE.EdgesGeometry(p.geo, small ? 12 : 24);
+    if (geo.attributes.position.count === 0) {
+      geo.dispose();
+      geo = new THREE.WireframeGeometry(p.geo);
+    }
+    return { wireGeo: geo, isSmall: small };
+  }, [active, p.geo]);
+  useEffect(() => () => { wireGeo?.dispose(); }, [wireGeo]);
   const anchor = useMemo<[number, number, number]>(() => {
     if (!showBar) return [0, 0, 0];
     p.geo.computeBoundingBox();
     const b = p.geo.boundingBox;
     if (!b) return [0, 0, 0];
-    return [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.max.z + 4];
+    return [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.max.z + 14];
   }, [p.geo, showBar]);
   return (
     <group>
@@ -96,10 +110,21 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
         onPointerOut={tid || ci !== null || selectable ? () => { document.body.style.cursor = ""; } : undefined}>
         <meshPhysicalMaterial
           key={clip.length} color={p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-          emissive={sel ? "#d6336c" : "#66ffad"} emissiveIntensity={sel ? 0.18 : glow ? .72 : 0}
+          emissive={sel && !active ? "#d6336c" : "#66ffad"} emissiveIntensity={sel && !active ? 0.18 : glow ? .72 : 0}
           clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
         />
       </mesh>
+      {wireGeo && (
+        <group position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}>
+          <lineSegments geometry={wireGeo} renderOrder={2} raycast={() => null}>
+            <lineBasicMaterial color="#38bdf8" transparent opacity={isSmall ? 0.38 : 0.22} depthTest={false} depthWrite={false} clippingPlanes={clip} />
+          </lineSegments>
+          <lineSegments geometry={wireGeo} renderOrder={3} raycast={() => null}>
+            <lineBasicMaterial color="#0284c7" transparent opacity={0.95} depthWrite={false}
+              polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} clippingPlanes={clip} />
+          </lineSegments>
+        </group>
+      )}
       {showBar && (
         <Html position={anchor} center zIndexRange={[100, 0]}>
           <div
