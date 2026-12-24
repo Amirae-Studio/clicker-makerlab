@@ -1,5 +1,8 @@
 "use client";
 import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts } from "./types";
+import { isCutout } from "./colors";
+
+type Progress = (stage: string, pct: number) => void;
 
 interface Result {
   quantId: number; width: number; height: number; palette: Swatch[]; borderLabel: number;
@@ -27,7 +30,7 @@ function getWorker() {
 export { rgbHex, colorOf } from "./colors";
 
 /** Draw any image source into a size-limited canvas. */
-export async function rasterize(src: string, maxSize: number): Promise<{ data: ImageData; url: string; transparentEdge: number }> {
+export async function rasterize(src: string, maxSize: number): Promise<{ data: ImageData; transparentEdge: number }> {
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.src = src;
@@ -44,7 +47,7 @@ export async function rasterize(src: string, maxSize: number): Promise<{ data: I
   const at = (x: number, y: number) => data.data[(y * w + x) * 4 + 3];
   for (let x = 0; x < w; x++) { tot += 2; if (at(x, 0) < 128) clear++; if (at(x, h - 1) < 128) clear++; }
   for (let y = 0; y < h; y++) { tot += 2; if (at(0, y) < 128) clear++; if (at(w - 1, y) < 128) clear++; }
-  return { data, url: c.toDataURL("image/png"), transparentEdge: clear / tot };
+  return { data, transparentEdge: clear / tot };
 }
 
 export function optsFor(preset: TracePreset, colors: number, smoothing: number): TraceOpts {
@@ -55,17 +58,18 @@ export function optsFor(preset: TracePreset, colors: number, smoothing: number):
 /** Run (or re-run) the tracer. The engine keeps its quantisation between calls, so recolour/merge passes are quick. */
 export async function trace(
   src: string, preset: TracePreset, colors: number, smoothing: number, mapping: number[] | null, quantId: number,
-  progress?: (stage: string, pct: number) => void,
-): Promise<Result & { transparentEdge: number }> {
+  removeShadows: boolean, progress?: (stage: string, pct: number) => void,
+): Promise<Result & { transparentEdge: number; reloaded: boolean }> {
   const w = getWorker();
   const max = TRACE_PRESETS[preset].o.maxSize;
-  const key = `${src.length}:${src.slice(-64)}:${max}`;
+  const key = `${max}:${removeShadows}:${src}`;
+  const reloaded = key !== loadedKey;
   let transparentEdge = 0;
-  if (key !== loadedKey) {
+  if (reloaded) {
     const r = await rasterize(src, max);
     transparentEdge = r.transparentEdge;
     const buf = r.data.data.slice().buffer;
-    w.postMessage({ type: "load", width: r.data.width, height: r.data.height, buffer: buf }, [buf]);
+    w.postMessage({ type: "load", width: r.data.width, height: r.data.height, buffer: buf, removeShadows }, [buf]);
     loadedKey = key;
     mapping = null;
   }
@@ -74,54 +78,85 @@ export async function trace(
     waiting.set(jobId, { ok, bad, progress });
     w.postMessage({ type: "process", jobId, opts: optsFor(preset, colors, smoothing), mapping, quantId });
   });
-  return { ...res, transparentEdge };
+  return { ...res, transparentEdge, reloaded };
 }
 
-/** Fresh artwork from an image (data URL). Drops the background automatically. */
+function initialMapping(palette: Swatch[]) {
+  return palette.map((_, i) => i);
+}
+
 export async function makeArtwork(
   src: string, name: string, source: Artwork["source"], preset: TracePreset = "cartoon", colors = 10,
-  progress?: (stage: string, pct: number) => void,
+  progress?: Progress, smoothing = 1, removeBackground?: boolean, removeShadows = false,
 ): Promise<Artwork> {
   loadedKey = "";
-  const first = await trace(src, preset, colors, 1, null, -1, progress);
-  const dropBg = first.transparentEdge < 0.5 && first.borderLabel >= 0;
-  const mapping = first.palette.map((_, i) => (dropBg && i === first.borderLabel ? -1 : i));
-  const res = dropBg ? await trace(src, preset, colors, 1, mapping, first.quantId, progress) : first;
+  const res = await trace(src, preset, colors, smoothing, null, -1, removeShadows, progress);
+  // The background colour stays in the trace: only its pieces that touch the picture's edge are dropped
+  // (in artInMm), so the same colour inside the picture, like the white of an eye, is kept.
+  const dropBg = res.borderLabel >= 0 && res.palette.length > 1 && (removeBackground ?? res.transparentEdge < 0.5);
   return {
-    name, source, src, width: res.width, height: res.height, preset, colors, smoothing: 1,
-    palette: res.palette, borderLabel: res.borderLabel, mapping, layers: res.layers,
+    name, source, src, engine: "custom", width: res.width, height: res.height, preset, colors, smoothing, removeShadows,
+    palette: res.palette, borderLabel: res.borderLabel, mapping: initialMapping(res.palette), layers: res.layers,
     recolor: {}, lift: {}, pieces: [], quantId: res.quantId, dropBg,
   };
 }
 
-/** Re-trace after the user changed colours / merges / removals / settings. */
-export async function retrace(a: Artwork, change: Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "mapping" | "dropBg">>, progress?: (s: string, p: number) => void): Promise<Artwork> {
+type Change = Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "removeShadows" | "mapping" | "dropBg">>;
+
+export async function retrace(a: Artwork, change: Change, progress?: Progress): Promise<Artwork> {
   const next = { ...a, ...change };
-  const quantChanged = change.preset !== undefined && change.preset !== a.preset || change.colors !== undefined && change.colors !== a.colors;
-  let mapping = quantChanged ? null : next.mapping;
-  if (!quantChanged && change.dropBg !== undefined) {
-    mapping = next.mapping.map((t, i) => (i === a.borderLabel ? (change.dropBg ? -1 : i) : t));
+  // older projects removed the whole background colour; bring it back, the edge pieces are dropped by shape now
+  if (change.dropBg !== undefined && a.borderLabel >= 0 && a.mapping[a.borderLabel] === -1) {
+    next.mapping = a.mapping.map((t, i) => (i === a.borderLabel ? i : t));
   }
-  let res = await trace(next.src, next.preset, next.colors, next.smoothing, mapping, quantChanged ? -1 : a.quantId, progress);
-  if (quantChanged || res.quantId !== a.quantId) {
-    // palette was recomputed: rebuild the mapping (background drop is kept)
-    mapping = res.palette.map((_, i) => (next.dropBg && i === res.borderLabel ? -1 : i));
-    res = await trace(next.src, next.preset, next.colors, next.smoothing, mapping, res.quantId, progress);
-    return { ...next, palette: res.palette, borderLabel: res.borderLabel, mapping: mapping!, layers: res.layers, quantId: res.quantId, recolor: {}, lift: {}, pieces: [] };
+  if (a.engine === "svg") return { ...next, engine: "svg" };
+  const removeShadows = !!next.removeShadows;
+  const cutout = isCutout(a);
+  if (next.preset !== a.preset || next.colors !== a.colors || removeShadows !== !!a.removeShadows ||
+      (cutout && next.smoothing !== a.smoothing)) {
+    return { ...a, ...await makeArtwork(a.src, a.name, a.source, next.preset, next.colors, progress, next.smoothing, next.dropBg, removeShadows) };
   }
-  return { ...next, mapping: mapping!, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
+  if (cutout) return next; // each colour is its own shape already, so hiding or merging needs no new trace
+  let res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, a.quantId, removeShadows, progress);
+  if (res.reloaded || res.quantId !== a.quantId) {
+    // A saved project or an undo may have restored a previous worker session.
+    res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, res.quantId, removeShadows, progress);
+  }
+  return { ...next, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
 }
 
+export async function makeSvg(text: string, name: string, source: "vector" | "emoji" | "sticker", progress?: Progress): Promise<Artwork> {
+  progress?.("Reading SVG paths", 0.3);
+  const { readSvg } = await import("./svg");
+  const shapes = readSvg(text);
+  if (!shapes) {
+    const traced = await makeArtwork(await svgToPng(text), name, source, "logo", 4, progress);
+    return { ...traced, svgFallback: true };
+  }
+  return {
+    ...shapes, engine: "svg", name, source, src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(text),
+    preset: "logo", colors: shapes.palette.length, smoothing: 0, dropBg: false,
+    mapping: initialMapping(shapes.palette),
+    recolor: {}, lift: {}, pieces: [], quantId: -1,
+  };
+}
 
-/** Render an emoji / text / svg into a PNG data URL for tracing. */
-export async function emojiToPng(emoji: string): Promise<string> {
-  const c = document.createElement("canvas");
-  c.width = c.height = 640;
-  const ctx = c.getContext("2d")!;
-  ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.font = `480px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
-  ctx.fillText(emoji, 320, 350);
-  return c.toDataURL("image/png");
+export async function artworkFromFile(f: File, progress?: Progress) {
+  const name = f.name || "pasted";
+  if (f.type === "image/svg+xml" || /\.svg$/i.test(name)) return makeSvg(await f.text(), name, "vector", progress);
+  return makeArtwork(await fileToDataUrl(f), name, "photo", "cartoon", 4, progress);
+}
+
+export function twemojiUrl(hexcode: string) {
+  const id = hexcode.toLowerCase().replace(/^0+/, "").replaceAll("-fe0f", "");
+  return `/twemoji/${id}.svg`;
+}
+
+export async function makeTwemoji(hexcode: string, label: string, progress?: (stage: string, pct: number) => void) {
+  const response = await fetch(twemojiUrl(hexcode));
+  if (!response.ok) throw new Error("Couldn’t load this emoji. Please try again.");
+  const art = await makeSvg(await response.text(), `Twemoji · ${label}`, "emoji", progress);
+  return { ...art, twemoji: hexcode };
 }
 
 export async function wordToPng(text: string, family: string, color: string, outline: string): Promise<string> {
@@ -143,16 +178,17 @@ export async function wordToPng(text: string, family: string, color: string, out
   return c.toDataURL("image/png");
 }
 
-export async function svgToPng(svgText: string): Promise<string> {
+export async function svgToPng(svgText: string, padding = 0): Promise<string> {
   const url = URL.createObjectURL(new Blob([svgText], { type: "image/svg+xml" }));
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const k = 1000 / Math.max(img.naturalWidth || 500, img.naturalHeight || 500);
+    const k = (1000 - 2 * padding) / Math.max(img.naturalWidth || 500, img.naturalHeight || 500);
     const c = document.createElement("canvas");
-    c.width = Math.round((img.naturalWidth || 500) * k); c.height = Math.round((img.naturalHeight || 500) * k);
-    c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+    const w = Math.round((img.naturalWidth || 500) * k), h = Math.round((img.naturalHeight || 500) * k);
+    c.width = w + 2 * padding; c.height = h + 2 * padding;
+    c.getContext("2d")!.drawImage(img, padding, padding, w, h);
     return c.toDataURL("image/png");
   } finally { URL.revokeObjectURL(url); }
 }

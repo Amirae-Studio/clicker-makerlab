@@ -1,3 +1,4 @@
+import { COLLECTIBLES, ICE_CREAMS, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
 
@@ -23,20 +24,26 @@ export const BASE_TRACE: TraceOpts = {
 };
 
 export interface Swatch { r: number; g: number; b: number; count: number }
-/** Vectorised artwork. Layers are stacked: layer i covers every colour drawn above it. */
 export interface PieceEdit { idx: number; x: number; y: number; color?: string; lift?: number; hide?: boolean }
 
 export interface Artwork {
   name: string;
   source: "photo" | "vector" | "emoji" | "wordart" | "sticker";
-  src: string;            // data URL of the raster that was traced
+  twemoji?: string;       // Unicode hex sequence, absent for older font-rendered emoji
+  src: string;            // original image data URL
+  /** "svg" keeps the original paths. Absent in older projects, which were traced. See isCutout for retired values. */
+  engine?: "custom" | "svg";
+  svgFallback?: boolean;
   width: number; height: number;
   preset: TracePreset;
   colors: number;          // requested colour count
   smoothing: number;
+  /** shadows and shading were evened out before tracing */
+  removeShadows?: boolean;
   palette: Swatch[];
   borderLabel: number;
   mapping: number[];       // palette index -> target index, -1 removed
+  /** Traced layers are stacked. SVGs keep one cutout per original colour. */
   layers: { idx: number; d: string }[];
   recolor: Record<number, string>;
   lift: Record<number, number>; // per colour extra height (mm)
@@ -59,6 +66,8 @@ export type Mechanism = "dome" | "stem";
 export type ReliefStyle = "flat" | "steps" | "pop" | "inlay";
 
 export interface Design {
+  starter: Starter | null;
+  sculpt: SculptOptions;
   shape: {
     id: ShapeId; size: number; lock: boolean; border: number; smooth: number;
     sides: number; points: number; pinch: number; round: number; stretch: number; seed: number;
@@ -66,35 +75,46 @@ export interface Design {
   };
   texts: TextItem[];
   shell: {
-    texture: Texture; depth: number; period: number; twist: number; wall: number; extra: number; soft: number;
-    band: boolean; bandHeight: number; skirt: boolean;
+    texture: Texture; depth: number; period: number; twist: number; wall: number; extra: number;
+    /** rounding of the shell's top and bottom edge (mm) */
+    soft: number; softBottom: number;
+    band: boolean; bandHeight: number; skirt: boolean; fill: boolean;
     /** custom pattern tile (data URL) used when texture = "custom" */
-    custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number };
+    /** mesh detail for wall patterns, 1 (light) .. 5 (finest) */
+    detail: number;
+    custom: { src: string; kind: "image" | "art" | "word"; word: string; font: string; invert: boolean; rows: number;
+      /** place the tile at random spots instead of a lined-up grid */
+      scatter: boolean; amount: number; spin: number; sizeMix: number; seed: number;
+      /** lined up: mm between tiles, and every other column (or row) shifted by this share of a tile */
+      gap: number; offset: number; shift: "cols" | "rows" };
   };
-  colors: { shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string };
-  relief: { style: ReliefStyle; height: number; step: number; lid: number; bevel: number; inset: number };
+  colors: { extra: string; shell: string; lid: string; band: string; charm: string; cap: string; stem: string; plate: string; detail: string; accent: string; cream: string; trim: string; wafer: string; leaf: string; sprinkle: string };
+  relief: { style: ReliefStyle; height: number; step: number; lid: number; edgeLid: number; stemPad: boolean; bevel: number; inset: number;
+    /** the picture's main colour becomes the button top itself (hug shapes only) */
+    base: boolean };
   mech: { kind: Mechanism; auto: boolean; x: number; y: number };
   charm: { on: boolean; angle: number; ring: number; hole: number; thick: number; lift: number };
   under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
-  fit: { travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
+  fit: { mxClearance: boolean; travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
   bed: string;
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
 
 export const DEFAULT_DESIGN: Design = {
-  shape: { id: "traced", size: 42, lock: false, border: 2.6, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
+  starter: null, sculpt: DEFAULT_SCULPT,
+  shape: { id: "traced", size: 42, lock: false, border: 1.2, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
   texts: [],
   shell: {
-    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, band: false, bandHeight: 3, skirt: false,
-    custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0 },
+    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, band: false, bandHeight: 3, skirt: false, fill: false, detail: 2,
+    custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0, scatter: false, amount: 0.5, spin: 180, sizeMix: 0.3, seed: 1, gap: 0, offset: 0, shift: "cols" },
   },
-  colors: { shell: "#fdfcf8", lid: "#ef4444", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#ef4444", plate: "auto" },
-  relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, bevel: 0.6, inset: 0 },
+  colors: { extra: "#ffc651", shell: "#fdfcf8", lid: "#fdfcf8", band: "#fbbf24", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto", detail: "#302132", accent: "#ff8093", cream: "#fffaf1", trim: "#bd5a25", wafer: "#e5b063", leaf: "#5a9a46", sprinkle: "#ffd43b" },
+  relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, edgeLid: 6.83, stemPad: true, bevel: 0.6, inset: 0, base: true },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
   under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2 },
-  fit: { travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: true, guide: true, guideWall: 1.6, guideDepth: 3, autoGrow: true, preset: "standard" },
+  fit: { mxClearance: false, travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: true, guide: true, guideWall: 1.6, guideDepth: 3, autoGrow: true, preset: "standard" },
   bed: "a1",
 };
 
@@ -113,9 +133,14 @@ export const SWATCHES = [
   "#a8a29e", "#57534e", "#1f2937", "#0b0b0f",
 ];
 
+/** Shared with the Inner wall and Cover skirt controls, including saved projects. */
+export function edgePicture(d: Design) {
+  return !d.starter && d.shape.id === "traced" && !d.fit.guide && !d.shell.skirt;
+}
+
 /** Load a saved design, filling any settings it predates. */
 export function migrateDesign(j: Partial<Design> | undefined): Design {
-  const d = { ...DEFAULT_DESIGN } as Design;
+  const d = { ...DEFAULT_DESIGN, relief: { ...DEFAULT_DESIGN.relief }, sculpt: { ...DEFAULT_SCULPT } } as Design;
   if (!j) return d;
   for (const k of Object.keys(DEFAULT_DESIGN) as (keyof Design)[]) {
     const v = (j as Record<string, unknown>)[k];
@@ -123,6 +148,14 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
     const base = DEFAULT_DESIGN[k];
     (d as unknown as Record<string, unknown>)[k] = base && typeof base === "object" && !Array.isArray(base) ? { ...base, ...(v as object) } : v;
   }
+  if (d.starter && !STARTER_IDS.includes(d.starter)) d.starter = null;
+  d.relief.edgeLid = Math.min(10, Math.max(6.8, d.relief.edgeLid));
+  d.sculpt.bubbles = Math.round(Math.max(0, Math.min(16, d.sculpt.bubbles)));
+  d.sculpt.water = Math.max(1, Math.min(4, d.sculpt.water));
+  d.sculpt.spots = Math.round(Math.max(0, Math.min(20, d.sculpt.spots)));
+  d.sculpt.jimmies = Math.round(Math.max(0, Math.min(60, d.sculpt.jimmies)));
+  d.sculpt.lean = Math.max(0, Math.min(16, d.sculpt.lean));
+  d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(24, d.sculpt.sprinkles)));
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
   return d;
 }
@@ -133,3 +166,35 @@ export const FIT_PRESETS: Record<"snug" | "standard" | "loose", { label: string;
   standard: { label: "Standard", hint: "Works for most printers", v: { skirtGap: 0.5, sockScale: 1, capScale: 1, seat: 0.4 } },
   loose: { label: "Loose", hint: "Parts came out too tight", v: { skirtGap: 0.8, sockScale: 1.015, capScale: 1.015, seat: 0.5 } },
 };
+
+// A sculpted lid runs inside the rim for its whole stroke.
+export const STARTER_GAP = .4;
+
+export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
+  const { size, shell, lid } = STARTERS[id];
+  const d = DEFAULT_DESIGN;
+  const wall = id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
+  const character = isCollectible(id) ? COLLECTIBLES[id] : isIceCream(id) ? ICE_CREAMS[id] : null;
+  const loop = !["latte", "panic", "mushroom", "cat"].includes(id);
+  return {
+    ...d, starter: id, bed: current.bed,
+    sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "",
+      ...(id === "icecream" && { face: "None", jimmies: 26 }), ...(id === "melted" && { face: "Shocked" }) },
+    shape: { ...d.shape, size },
+    colors: {
+      ...d.colors, plate: current.colors.plate, shell, lid, charm: shell,
+      ...(character && { trim: character.trim, accent: character.accent, cream: character.cream, extra: character.extra }),
+      ...(id === "panic" && { accent: "#ffbf22", detail: "#1c1d24" }),
+      ...(id === "egg" && { trim: "#383849" }),
+      ...(id === "paw" && { accent: lid }),
+      ...(id === "macaron" && { cream: "#fff4da", accent: "#dc466c", trim: "#8040ad" }),
+      ...(id === "mushroom" && { cream: "#fff9dc", trim: "#ffc338" }),
+      ...(id === "tree" && { detail: "#ffcb36", accent: "#f64247" }),
+    },
+    shell: { ...d.shell, wall, extra: id === "capybara" ? 6 : 0, soft: id === "latte" ? 2.3 : 1.35,
+      softBottom: id === "turtle" ? 2 : id === "latte" || id === "macaron" ? 3 : id === "egg" || id === "paw" ? 4 : 1.6 },
+    charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "macaron" || id === "icecream" ? 165 : 90,
+      ring: 4.4, lift: id === "icecream" ? 1 : id === "melted" ? .5 : character ? .65 : id === "macaron" ? .77 : 1 },
+    fit: { ...d.fit, mxClearance: !!character, guide: false, skirtGap: STARTER_GAP },
+  };
+}

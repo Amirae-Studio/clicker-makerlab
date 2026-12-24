@@ -1,6 +1,7 @@
 import type { TileSampler } from "./shell";
 import type { Artwork } from "./types";
 import { loadFont } from "./fonts";
+import { visibleLayers } from "./colors";
 
 /**
  * Custom wall patterns. Any picture becomes a repeating height tile:
@@ -11,10 +12,11 @@ export async function tileFromSrc(src: string, invert: boolean): Promise<TileSam
   // works on the page and in the build worker
   const img = await createImageBitmap(await (await fetch(src)).blob());
   const aspect = img.height / Math.max(1, img.width);
-  const W = 128, H = Math.max(16, Math.min(384, Math.round(W * aspect)));
+  // fine enough for the most detailed mesh: about 4 pixels per mesh point at the smallest tile
+  const W = 256, H = Math.max(32, Math.min(768, Math.round(W * aspect)));
   const c = new OffscreenCanvas(W, H);
   const ctx = c.getContext("2d", { willReadFrequently: true })!;
-  ctx.filter = "blur(0.8px)";
+  ctx.filter = "blur(1.2px)";
   ctx.drawImage(img, 0, 0, W, H);
   const px = ctx.getImageData(0, 0, W, H).data;
   const h = new Float32Array(W * H);
@@ -61,6 +63,6 @@ export function artTileSrc(art: Artwork): string {
   ctx.translate(art.width * k * pad, art.height * k * pad);
   ctx.scale(k, k);
   ctx.fillStyle = "#000";
-  if (art.layers[0]) ctx.fill(new Path2D(art.layers[0].d), "evenodd");
+  for (const layer of visibleLayers(art)) ctx.fill(new Path2D(layer.d), "evenodd");
   return c.toDataURL("image/png");
 }

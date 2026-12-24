@@ -7,18 +7,28 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 const hex6 = (c: string) => c.replace("#", "").slice(0, 6).padEnd(6, "0").toUpperCase();
 const IDENT = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
 const BBS = "01.10.00.00";
+const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributors (https://github.com/jdecked/twemoji), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).";
 
 interface Group { name: string; parts: Part[]; flip?: boolean }
 
-/** Print groups: every stage becomes its own object, laid flat on the bed. The button top is turned over (picture face down). */
+/** Print groups: every stage becomes its own object, laid flat on the bed. Sculpted and recessed picture caps print upright. */
 export function printGroups(parts: Part[]): Group[] {
   const by = (s: Part["stage"]) => parts.filter((p) => p.print && p.stage === s);
+  const lid = by("lid");
+  const crown = lid.find(p => p.key === "sculpt-crown");
+  // Put the details first so the slicer assigns their overlap to the
+  // detail filament. The two large background solids come last.
+  const ordered = [...lid.filter(p => p !== crown && p.key !== "lid"), ...lid.filter(p => p === crown || p.key === "lid")];
   return [
     { name: "Shell", parts: by("shell") },
-    // the plain top goes last: where coloured parts overlap it (flush art), the slicer keeps the colour
-    { name: "Button top", parts: [...by("lid").filter((p) => p.key !== "lid"), ...by("lid").filter((p) => p.key === "lid")], flip: true },
+    { name: "Button top", parts: [...ordered, ...by("support")], flip: !crown && !lid.some(p => p.upright) },
     { name: "Keycap", parts: by("cap") },
   ].filter((g) => g.parts.length);
+}
+
+/** The UI and slicer must give the same number to each printed colour. */
+export function filamentColors(groups: Group[]) {
+  return [...new Set(groups.flatMap((g) => g.parts.map((p) => p.color.toLowerCase())))];
 }
 
 /** 180° about X: the top's flat picture face goes onto the bed, the wall and plug point up. */
@@ -40,7 +50,7 @@ function weld(geo: THREE.BufferGeometry, M: THREE.Matrix4) {
   return { verts, tris };
 }
 
-/** Pack the groups on the bed side by side, each resting at z = 0 (the top turned over first). */
+/** Pack the groups on the bed side by side, each resting at z = 0. */
 function layout(groups: Group[], bedW: number, bedD: number) {
   const GAP = 10;
   const items = groups.map((g) => {
@@ -65,9 +75,9 @@ const uuid = (n: number, k: number) => `${k.toString(16).padStart(8, "0")}-61cb-
  * their filament in model_settings.config), so every coloured part opens on its own filament
  * in Bambu Studio / OrcaSlicer. Plain 3MF viewers get the colours from the base materials.
  */
-export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string): Promise<Blob> {
+export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string, twemoji = false): Promise<Blob> {
   const groups = printGroups(parts);
-  const cols = [...new Set(groups.flatMap((g) => g.parts.map((p) => p.color.toLowerCase())))];
+  const cols = filamentColors(groups);
   const zip = new JSZip();
   const NS = `xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"`;
   const mats = `<basematerials id="1">${cols.map((c, i) => `<base name="Filament ${i + 1}" displaycolor="#${hex6(c)}FF"/>`).join("")}</basematerials>`;
@@ -100,6 +110,7 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
   }
   const model = `<?xml version="1.0" encoding="UTF-8"?><model unit="millimeter" xml:lang="en-US" ${NS} requiredextensions="p">`
     + `<metadata name="Application">BambuStudio-${BBS}</metadata><metadata name="BambuStudio:3mfVersion">1</metadata><metadata name="Title">${esc(title)}</metadata>`
+    + (twemoji ? `<metadata name="Description">${esc(TWEMOJI_CREDIT)}</metadata>` : "")
     + `<resources>${mats}${objs.join("")}</resources><build p:UUID="${uuid(1, 5)}">${items.join("")}</build></model>`;
   const n = cols.length, fill = (v: string) => Array(n).fill(v);
   // Bambu Studio takes the filament colours from here when the file is opened as a project
@@ -122,8 +133,9 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
 }
 
 /** One binary STL per print group, zipped. */
-export async function exportStlZip(parts: Part[]): Promise<Blob> {
+export async function exportStlZip(parts: Part[], twemoji = false): Promise<Blob> {
   const zip = new JSZip();
+  if (twemoji) zip.file("Twemoji.txt", TWEMOJI_CREDIT);
   for (const g of printGroups(parts)) {
     const tris: number[] = [];
     let minZ = Infinity;

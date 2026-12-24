@@ -1,0 +1,4 @@
+{
+  "name": "Kitty",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 180\"><path d=\"M30 70 L40 14 L84 46 Q100 42 116 46 L160 14 L170 70 Q180 160 100 166 Q20 160 30 70z\" fill=\"#ffb74d\"/><path d=\"M46 40 L50 22 L70 44z M154 40 L150 22 L130 44z\" fill=\"#ff8a80\"/><circle cx=\"72\" cy=\"96\" r=\"12\" fill=\"#2d2a32\"/><circle cx=\"128\" cy=\"96\" r=\"12\" fill=\"#2d2a32\"/><circle cx=\"76\" cy=\"92\" r=\"4\" fill=\"#fff\"/><circle cx=\"132\" cy=\"92\" r=\"4\" fill=\"#fff\"/><path d=\"M92 118 h16 l-8 8z\" fill=\"#ff6f91\"/><path d=\"M84 132 q16 12 32 0\" stroke=\"#2d2a32\" stroke-width=\"5\" fill=\"none\" stroke-linecap=\"round\"/></svg>"
+}

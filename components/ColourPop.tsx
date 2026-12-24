@@ -1,8 +1,8 @@
 "use client";
-import { RotateCcw, Trash2, X, Plus, PaintBucket, MousePointerClick } from "lucide-react";
+import { RotateCcw, Trash2, X, PaintBucket, MousePointerClick } from "lucide-react";
 import type { Artwork, PieceEdit } from "@/lib/types";
-import { colorOf } from "@/lib/vectorize";
-import { Slider, cx } from "./ui";
+import { colorOf } from "@/lib/colors";
+import { ColorOptions, Slider, cx } from "./ui";
 
 /** The card that opens when pieces of the picture are clicked (Flat or 3D view). Only those pieces change. */
 export default function ColourPop({ art, picked, setArt, multi, setMulti, onClose }: {
@@ -17,7 +17,6 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
   const cur = first ? first.color ?? base : base;
   const same = sel.every((q) => (list[q.piece].color ?? colorOf(art, q.idx)).toLowerCase() === cur.toLowerCase());
   const anyColor = sel.some((q) => list[q.piece].color);
-  const palette = art.layers.map((l) => colorOf(art, l.idx));
   const on = new Set(sel.map((q) => q.piece));
   const edit = (ch: Partial<PieceEdit>) => {
     setArt({
@@ -38,7 +37,7 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
   const lift = first?.lift ?? 0;
 
   return (
-    <div className="pop-in w-[300px] rounded-2xl border border-line bg-panel p-4 shadow-soft" onPointerDown={(ev) => ev.stopPropagation()}>
+    <div className="pop-in scroll-thin max-h-[calc(100dvh-132px)] w-[300px] overflow-y-auto rounded-2xl border border-line bg-panel p-4 shadow-soft" onPointerDown={(ev) => ev.stopPropagation()}>
       <div className="flex items-center gap-3">
         <span className="relative size-9 shrink-0">
           {sel.slice(0, 3).reverse().map((q, i, arr) => (
@@ -48,7 +47,7 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
           {!n && <span className="absolute inset-0 rounded-xl border border-dashed border-line-2" />}
         </span>
         <div className="min-w-0 flex-1">
-          <div className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{n === 1 ? "This piece" : `${n} pieces`}</div>
+          <div className="text-[13px] font-bold text-ink">{n === 1 ? "This piece" : `${n} pieces`}</div>
           <div className="font-mono text-[11px] uppercase text-muted">{!n ? "click pieces to add them" : same ? cur : "mixed colours"}</div>
         </div>
         <button type="button" onClick={onClose} title="Close" className="grid size-7 place-items-center rounded-lg text-muted transition hover:bg-sunk hover:text-ink"><X className="size-4" /></button>
@@ -61,23 +60,9 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
       </button>
       {!multi && <p className="mt-1.5 text-center text-[10.5px] text-muted">Tip: Shift- or Ctrl-click also adds pieces</p>}
 
-      <div className={cx("mt-4 text-[11px] font-semibold text-muted", !n && "opacity-40")}>Colour for {n === 1 ? "just this piece" : "these pieces"}</div>
-      <div className={cx("mt-2 flex flex-wrap items-center gap-2", !n && "pointer-events-none opacity-40")}>
-        {palette.map((c, k) => {
-          const hit = same && c.toLowerCase() === cur.toLowerCase();
-          return (
-            <button key={k} type="button" onClick={() => edit({ color: c })} title={c}
-              className={cx("grid size-9 place-items-center rounded-full border text-[11px] font-bold transition hover:scale-105", hit ? "ring-2 ring-accent ring-offset-2 ring-offset-panel" : "border-black/10")}
-              style={{ background: c, color: lum(c) > 0.6 ? "#18171c" : "#fff" }}>
-              {k + 1}
-            </button>
-          );
-        })}
-        <label title="Any colour" className="relative grid size-9 cursor-pointer place-items-center rounded-full bg-[conic-gradient(#f87171,#fbbf24,#a3e635,#22d3ee,#818cf8,#f472b6,#f87171)] p-[3px] transition hover:scale-105">
-          <span className="grid size-full place-items-center rounded-full bg-panel"><Plus className="size-3.5 text-ink-2" /></span>
-          <input type="color" value={cur} onChange={(ev) => edit({ color: ev.target.value })} className="absolute inset-0 cursor-pointer opacity-0" />
-        </label>
-      </div>
+      <fieldset disabled={!n} className="mt-4 min-w-0 disabled:opacity-40">
+        <ColorOptions value={cur} mixed={!same} onChange={color => edit({ color })} />
+      </fieldset>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
         <button type="button" disabled={!anyColor} onClick={() => edit({ color: undefined })}
           className="flex items-center gap-1.5 text-xs font-medium text-ink-2 transition hover:text-ink disabled:opacity-40">
@@ -105,9 +90,4 @@ export default function ColourPop({ art, picked, setArt, multi, setMulti, onClos
       </div>
     </div>
   );
-}
-
-function lum(hex: string) {
-  const n = parseInt(hex.slice(1, 7), 16);
-  return (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
 }

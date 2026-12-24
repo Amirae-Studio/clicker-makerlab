@@ -1,0 +1,4 @@
+{
+  "name": "Cocoa mug",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 170\"><path d=\"M150 60 h14 a26 26 0 0 1 0 52 h-14 v-14 h12 a12 12 0 0 0 0-24 h-12z\" fill=\"#e53935\"/><rect x=\"28\" y=\"44\" width=\"128\" height=\"112\" rx=\"26\" fill=\"#e53935\"/><rect x=\"28\" y=\"40\" width=\"128\" height=\"22\" rx=\"11\" fill=\"#f6e3d0\"/><rect x=\"40\" y=\"44\" width=\"104\" height=\"12\" rx=\"6\" fill=\"#6d3b22\"/><rect x=\"52\" y=\"22\" width=\"26\" height=\"24\" rx=\"6\" fill=\"#fff\"/><rect x=\"86\" y=\"16\" width=\"26\" height=\"26\" rx=\"6\" fill=\"#fde2e4\"/><rect x=\"112\" y=\"26\" width=\"22\" height=\"20\" rx=\"6\" fill=\"#fff\"/><g fill=\"#fff\" stroke=\"#fff\" stroke-width=\"6\" stroke-linecap=\"round\"><path d=\"M92 82v56M68 96l48 28M68 124l48-28\"/></g><circle cx=\"92\" cy=\"110\" r=\"7\" fill=\"#e53935\"/></svg>"
+}

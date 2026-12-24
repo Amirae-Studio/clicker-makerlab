@@ -1,19 +1,17 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Pipette, RotateCcw } from "lucide-react";
-import { SWATCHES } from "@/lib/types";
+import { pickerPalette } from "@/lib/colors";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
-export function Section({ title, hint, children, action }: { title: string; hint?: ReactNode; children: ReactNode; action?: ReactNode }) {
+/** A titled group of controls. `hint` is accepted for older call sites but not shown: panels stay short. */
+export function Section({ title, children, action }: { title: string; hint?: ReactNode; children: ReactNode; action?: ReactNode }) {
   return (
     <section className="border-b border-line px-4 py-4 last:border-b-0">
-      <div className="mb-3.5 flex items-start justify-between gap-2">
-        <div>
-          <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-ink-2">{title}</h3>
-          {hint && <p className="mt-0.5 text-[11.5px] leading-snug text-muted">{hint}</p>}
-        </div>
+      <div className="mb-3 flex min-h-7 items-center justify-between gap-2">
+        <h3 className="text-[13.5px] font-bold text-ink">{title}</h3>
         {action}
       </div>
       <div className="space-y-3">{children}</div>
@@ -124,7 +122,7 @@ export function Toggle({ label, checked, onChange, tip, icon }: { label: ReactNo
   return (
     <div className="flex w-full items-center justify-between gap-3">
       <span className="flex items-center gap-2">{icon}<Label tip={tip}>{label}</Label></span>
-      <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+      <button type="button" role="switch" aria-label={typeof label === "string" ? label : undefined} aria-checked={checked} onClick={() => onChange(!checked)}
         className={cx("relative h-[22px] w-10 shrink-0 rounded-full transition-colors", checked ? "bg-accent" : "bg-line-2")}>
         <span className={cx("absolute top-[3px] size-4 rounded-full bg-white shadow transition-all", checked ? "left-[21px]" : "left-[3px]")} />
       </button>
@@ -169,50 +167,148 @@ export function Tile({ active, onClick, children, label, className }: { active?:
   );
 }
 
-/** Swatches + native picker + hex field. */
-export function ColorPick({ label, value, onChange, swatches = SWATCHES, compact }: { label?: string; value: string; onChange: (v: string) => void; swatches?: string[]; compact?: boolean }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+export const PaletteContext = createContext(pickerPalette([], null));
+
+type ColorProps = { value: string; onChange: (v: string) => void };
+
+// Pick whichever of black and white has higher contrast against the swatch.
+function swatchInk(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+  });
+  return .2126 * r + .7152 * g + .0722 * b > .179 ? "#000" : "#fff";
+}
+
+/** Shared by every dropdown and the inline piece editor. */
+export function ColorOptions({ value, onChange, mixed, commitOnRelease }: ColorProps & { mixed?: boolean; commitOnRelease?: boolean }) {
+  const { filaments, more } = useContext(PaletteContext);
+  const native = useRef<HTMLInputElement>(null);
+  // Native colour pickers can send many intermediate values while dragging.
+  // Wait for the final choice before replacing or merging an entire filament.
   useEffect(() => {
-    if (!open) return;
-    const h = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
-    window.addEventListener("pointerdown", h);
-    return () => window.removeEventListener("pointerdown", h);
-  }, [open]);
-  return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} className={cx("flex w-full items-center gap-3 rounded-xl border border-line bg-panel text-left transition hover:border-line-2", compact ? "p-1" : "px-2.5 py-2")}>
-        <span className="size-7 shrink-0 rounded-lg border border-black/10 shadow-inner" style={{ background: value }} />
-        {!compact && (
-          <>
-            <span className="flex-1">
-              {label && <span className="block text-[13px] font-semibold text-ink-2">{label}</span>}
-              <span className="block font-mono text-[11px] uppercase text-muted">{value}</span>
-            </span>
-            <ChevronDown className="size-4 text-muted" />
-          </>
-        )}
+    const input = native.current;
+    if (!input || !commitOnRelease) return;
+    const commit = () => onChange(input.value);
+    input.addEventListener("change", commit);
+    return () => input.removeEventListener("change", commit);
+  }, [commitOnRelease, onChange]);
+  const swatch = (color: string, number?: number) => {
+    const selected = !mixed && value.toLowerCase() === color;
+    const title = number ? `Filament ${number} · ${color}` : color;
+    return (
+      <button key={color} type="button" title={title} aria-label={title} aria-pressed={selected}
+        onClick={() => onChange(color)} style={{ backgroundColor: color, color: swatchInk(color) }}
+        className={cx("grid aspect-square place-items-center rounded-lg border border-black/10 text-xs font-bold transition hover:scale-105 dark:border-white/15",
+          selected && "ring-2 ring-accent ring-offset-1 ring-offset-panel")}>
+        {number ?? (selected && <Check className="size-3.5" />)}
       </button>
-      {open && (
-        <div className="pop-in absolute left-0 right-0 top-full z-40 mt-2 min-w-56 rounded-2xl border border-line bg-panel p-3 shadow-soft">
-          <div className="grid grid-cols-7 gap-1.5">
-            {swatches.map((c) => (
-              <button key={c} type="button" onClick={() => onChange(c)} className="relative aspect-square rounded-lg border border-black/10 transition hover:scale-110" style={{ background: c }}>
-                {c.toLowerCase() === value.toLowerCase() && <Check className="absolute inset-0 m-auto size-3.5 text-white mix-blend-difference" />}
-              </button>
-            ))}
-            <label className="relative grid aspect-square cursor-pointer place-items-center rounded-lg border border-dashed border-line-2 text-muted hover:text-ink" title="Any colour">
-              <Pipette className="size-3.5" />
-              <input type="color" value={value} onChange={(e) => onChange(e.target.value)} className="absolute inset-0 opacity-0" />
-            </label>
-          </div>
-          <input
-            className="mt-3 w-full rounded-lg bg-sunk px-2.5 py-1.5 font-mono text-xs uppercase outline-none focus:ring-2 focus:ring-accent/40"
-            defaultValue={value} key={value}
-            onKeyDown={(e) => { if (e.key === "Enter") { const v = (e.target as HTMLInputElement).value.trim(); if (/^#?[0-9a-f]{6}$/i.test(v)) onChange(v.startsWith("#") ? v : "#" + v); } }}
-          />
+    );
+  };
+  return (
+    <div className="space-y-3">
+      {filaments.length > 0 && (
+        <div role="group" aria-label="Filaments in use">
+          <div className="mb-2 text-xs font-semibold text-ink-2">Filaments in use</div>
+          <div className="grid grid-cols-7 gap-1.5">{filaments.map((c, i) => swatch(c, i + 1))}</div>
         </div>
       )}
+      {more.length > 0 && (
+        <div role="group" aria-label="More colours">
+          <div className="mb-2 text-xs font-semibold text-ink-2">More colours</div>
+          <div className="grid grid-cols-7 gap-1.5">{more.map(c => swatch(c))}</div>
+        </div>
+      )}
+      <div className="flex gap-2">
+        <label className="relative flex cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg border border-line-2 px-2.5 text-xs font-semibold text-ink-2 hover:bg-sunk">
+          <Pipette className="size-3.5" /> Custom
+          <input ref={native} aria-label="Custom colour" type="color"
+            value={commitOnRelease ? undefined : value} defaultValue={commitOnRelease ? value : undefined}
+            onChange={commitOnRelease ? undefined : e => onChange(e.target.value)}
+            className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+        </label>
+        <input aria-label="Hex colour" title="Press Enter to apply" placeholder={mixed ? "Mixed" : "#RRGGBB"}
+          className="min-w-0 flex-1 rounded-lg bg-sunk px-2.5 py-1.5 font-mono text-xs uppercase text-ink outline-none focus:ring-2 focus:ring-accent/40"
+          defaultValue={mixed ? "" : value} key={mixed ? "mixed" : value}
+          onKeyDown={e => {
+            if (e.key !== "Enter") return;
+            const hex = e.currentTarget.value.trim().replace(/^#/, "");
+            if (/^[0-9a-f]{6}$/i.test(hex)) onChange("#" + hex.toLowerCase());
+          }} />
+      </div>
+    </div>
+  );
+}
+
+export function ColorPick({ label, value, onChange, compact, spool, disabled }: ColorProps & {
+  label?: string; compact?: boolean; spool?: number; disabled?: boolean;
+}) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
+  // Keep the palette in the top layer so even a narrow or scrolled panel can show every colour.
+  useLayoutEffect(() => {
+    const menu = pop.current, button = trigger.current;
+    if (!open || !menu || !button) return;
+    const position = () => {
+      const rect = button.getBoundingClientRect();
+      const below = rect.bottom + 6;
+      const above = rect.top - menu.offsetHeight - 6;
+      const top = below + menu.offsetHeight > window.innerHeight - 8 && above >= 8 ? above : below;
+      menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + "px";
+      menu.style.top = Math.max(8, Math.min(top, window.innerHeight - menu.offsetHeight - 8)) + "px";
+    };
+    position();
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    window.addEventListener("resize", position);
+    window.addEventListener("scroll", position, true);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", position);
+      window.removeEventListener("scroll", position, true);
+    };
+  }, [open]);
+  const spoolLabel = `Change filament ${spool} · ${value} everywhere`;
+  return (
+    <div>
+      {spool ? (
+        <button type="button" ref={trigger} popoverTarget={id} title={spoolLabel} aria-label={spoolLabel} disabled={disabled}
+          className="group flex w-full cursor-pointer flex-col items-center gap-1 rounded-lg text-[10.5px] font-semibold tabular-nums text-muted hover:text-accent disabled:cursor-wait">
+          <span className="spool transition group-hover:scale-105 group-hover:ring-2 group-hover:ring-accent" style={{ "--c": value } as React.CSSProperties} />
+          {spool}
+        </button>
+      ) : (
+        <button type="button" ref={trigger} popoverTarget={id} aria-label={compact ? `Change colour ${value}` : undefined}
+          className={cx("flex w-full items-center gap-3 rounded-xl border border-line bg-panel text-left transition hover:border-line-2", compact ? "p-1" : "px-2.5 py-2")}>
+          <span className="size-7 shrink-0 rounded-lg border border-black/10 shadow-inner" style={{ background: value }} />
+          {!compact && (
+            <>
+              <span className="flex-1">
+                {label && <span className="block text-[13px] font-semibold text-ink-2">{label}</span>}
+                <span className="block font-mono text-[11px] uppercase text-muted">{value}</span>
+              </span>
+              <ChevronDown className="size-4 text-muted" />
+            </>
+          )}
+        </button>
+      )}
+      <div id={id} ref={pop} popover="auto" onToggle={e => setOpen(e.newState === "open")}
+        className="scroll-thin fixed inset-auto m-0 max-h-[calc(100dvh-16px)] w-72 max-w-[calc(100vw-16px)] overflow-y-auto rounded-2xl border border-line bg-panel p-3 text-ink shadow-soft">
+        {open && (spool ? (
+          <>
+            <div className="mb-3 border-b border-line pb-2">
+              <div className="text-[13px] font-bold">Change filament {spool}</div>
+              <p className="text-xs text-ink-2">Replaces {value.toUpperCase()} on every matching part.</p>
+            </div>
+            <ColorOptions value={value} commitOnRelease onChange={color => {
+              pop.current?.hidePopover();
+              onChange(color);
+            }} />
+          </>
+        ) : <ColorOptions value={value} onChange={onChange} />)}
+      </div>
     </div>
   );
 }
@@ -225,7 +321,7 @@ export function Btn({ children, onClick, variant = "soft", className, title, dis
       type="button" onClick={onClick} title={title} disabled={disabled}
       className={cx(
         "inline-flex items-center justify-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-all active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40",
-        variant === "primary" && "bg-accent text-white shadow-[0_6px_16px_-8px_rgb(255_90_46/0.9)] hover:brightness-105",
+        variant === "primary" && "bg-accent text-white shadow-[0_6px_16px_-8px_color-mix(in_srgb,var(--accent)_90%,transparent)] hover:brightness-105",
         variant === "grape" && "bg-grape text-white hover:brightness-110",
         variant === "soft" && "bg-sunk text-ink hover:bg-line",
         variant === "ghost" && "text-ink-2 hover:bg-sunk",

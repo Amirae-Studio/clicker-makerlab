@@ -1,14 +1,15 @@
 "use client";
 import dynamic from "next/dynamic";
+import { LogoMark } from "./Logo";
 
 // The studio uses canvas, workers and WebGL, so it only renders in the browser.
 const Studio = dynamic(() => import("./Studio"), {
   ssr: false,
   loading: () => (
-    <div className="grid h-full place-items-center">
+    <div className="grid h-full place-items-center bg-bg">
       <div className="text-center">
-        <div className="mx-auto mb-3 size-12 animate-bounce rounded-2xl bg-gradient-to-br from-orange-400 to-red-500" />
-        <div className="text-sm text-neutral-500">Opening PressPop Studio…</div>
+        <LogoMark className="mx-auto mb-3 size-16 text-accent motion-safe:animate-bounce" />
+        <div className="text-sm text-muted">Opening Clicker Labs…</div>
       </div>
     </div>
   ),

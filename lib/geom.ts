@@ -134,8 +134,9 @@ export function bounds(a: Paths): Box | null {
   return { x0, y0, x1, y1, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, w: x1 - x0, h: y1 - y0 };
 }
 
-export const fromPoints = (polys: [number, number][][]): Paths =>
-  union(polys.filter((p) => p.length >= 3).map((p) => p.map(([x, y]) => ({ X: Math.round(x * SC), Y: Math.round(y * SC) }))));
+const pointPaths = (polys: [number, number][][]): Paths =>
+  polys.filter((p) => p.length >= 3).map((p) => p.map(([x, y]) => ({ X: Math.round(x * SC), Y: Math.round(y * SC) })));
+export const fromPoints = (polys: [number, number][][]): Paths => union(pointPaths(polys));
 
 export const toPts = (p: Pt[]): [number, number][] => p.map((q) => [q.X / SC, q.Y / SC]);
 
@@ -168,6 +169,8 @@ export function stroke(pts: [number, number][], w: number): Paths {
 /** Bridge separate islands onto the biggest one so the part is a single piece. */
 export function connect(a: Paths, w: number): Paths {
   for (let guard = 0; guard < 30; guard++) {
+    // offsets and unions can leave empty contours behind; they are not islands to join
+    a = a.filter((p) => p.length >= 3);
     const outers = a.filter(isOuter).sort((p, q) => Math.abs(C.Clipper.Area(q)) - Math.abs(C.Clipper.Area(p)));
     if (outers.length <= 1) return a;
     const pick = <T,>(p: T[], n = 160) => { const st = Math.max(1, Math.ceil(p.length / n)); return p.filter((_, i) => i % st === 0); };
@@ -318,49 +321,161 @@ export function islands(a: Paths): Paths[] {
 }
 
 /**
- * Extrude polygons between z and z+depth. `bevel` softly rounds the edges
- * while the side walls still sit exactly on the outline.
+ * Earcut fills a planar polygon correctly, but its long diagonals can cut
+ * across several bends when the two sides of a bevel have different heights.
+ * Flip interior diagonals to locally Delaunay ones, leaving every boundary
+ * (including holes and split tips) intact.
  */
-/**
- * Straight extrusion. With bevel, only the TOP edge is rounded: a straight prism up to the
- * start of the rounding, capped by a thin rounded slab (its lower rounding hides inside the prism).
- */
+function refineBevel(pts: Pt[], faces: number[][]) {
+  const edge = (a: number, b: number) => a * pts.length + b;
+  const adjacent = new Map<number, number[]>();
+  const pending: number[] = [];
+  const register = (face: number[]) => {
+    for (let i = 0; i < 3; i++) {
+      const a = face[i], b = face[(i + 1) % 3];
+      adjacent.set(edge(a, b), face);
+      if (adjacent.has(edge(b, a))) pending.push(edge(a, b));
+    }
+  };
+  const turn = (a: Pt, b: Pt, c: Pt) => (b.X - a.X) * (c.Y - a.Y) - (b.Y - a.Y) * (c.X - a.X);
+  const cot = (p: Pt, a: Pt, b: Pt) =>
+    ((a.X - p.X) * (b.X - p.X) + (a.Y - p.Y) * (b.Y - p.Y)) / turn(p, a, b);
+
+  faces.forEach(register);
+  while (pending.length) {
+    const key = pending.pop()!;
+    const a = Math.floor(key / pts.length), b = key % pts.length;
+    const left = adjacent.get(key), right = adjacent.get(edge(b, a));
+    if (!left || !right) continue;
+    const c = left[(left.indexOf(a) + 2) % 3], d = right[(right.indexOf(b) + 2) % 3];
+    // Only flip convex quads where the opposite angles add up to more than pi.
+    if (turn(pts[c], pts[d], pts[b]) <= 0 || turn(pts[d], pts[c], pts[a]) <= 0) continue;
+    if (cot(pts[c], pts[a], pts[b]) + cot(pts[d], pts[b], pts[a]) >= -1e-10) continue;
+    adjacent.delete(key);
+    adjacent.delete(edge(b, a));
+    left[0] = c; left[1] = d; left[2] = b;
+    right[0] = d; right[1] = c; right[2] = a;
+    register(left);
+    register(right);
+  }
+}
+
+type Normal = [number, number, number];
+const up: Normal = [0, 0, 1], down: Normal = [0, 0, -1];
+const pointKey = (p: Pt) => `${p.X},${p.Y}`;
+
+/** The profile is a quarter circle. Use its tangent for shading, independently
+ * of which diagonal the triangulator picks or how many points a ring has. */
+function ringNormals(paths: Paths, angle: number) {
+  const normals = new Map<string, Normal>();
+  const radial = Math.cos(angle), vertical = Math.sin(angle);
+  for (const ring of paths) {
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], prev = ring[(i + ring.length - 1) % ring.length], next = ring[(i + 1) % ring.length];
+      const ax = p.X - prev.X, ay = p.Y - prev.Y, bx = next.X - p.X, by = next.Y - p.Y;
+      const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      const tx = ax / la + bx / lb, ty = ay / la + by / lb;
+      const k = radial / (Math.hypot(tx, ty) || 1);
+      normals.set(pointKey(p), [ty * k, -tx * k, vertical]);
+    }
+  }
+  return normals;
+}
+
+/** Offset the footprint inward so rounding never pushes a colour into its
+ * neighbour. Thin tips can end or split as the profile approaches the top. */
+export function extrudeArtwork(paths: Paths, depth: number, z: number, bevel: number, bottomHole?: Pt[]) {
+  const radius = bevel < .05 ? 0 : Math.min(bevel, depth / 2);
+  if (!radius && !bottomHole) return flatPrism(paths, depth, z);
+  const positions: number[] = [], normals: number[] = [];
+  const vertex = (p: Pt, h: number, normal: Normal) => {
+    positions.push(p.X / SC, p.Y / SC, h);
+    normals.push(...normal);
+  };
+  const surface = (polys: Paths, emit: (p: Pt) => void, side: "bottom" | "round" | "top") => {
+    for (const piece of islands(polys)) {
+      const [outer, ...holes] = piece.map(ring => ring.map(p => new THREE.Vector2(p.X, p.Y)));
+      const pts = piece.flat();
+      const faces = THREE.ShapeUtils.triangulateShape(outer, holes);
+      if (side === "round") refineBevel(pts, faces);
+      for (const [a, b, c] of faces) {
+        emit(pts[side === "bottom" ? c : a]);
+        emit(pts[b]);
+        emit(pts[side === "bottom" ? a : c]);
+      }
+    }
+  };
+
+  const shoulder = z + depth - radius;
+  let current = paths, height = shoulder, lower = ringNormals(paths, 0);
+  surface(bottomHole ? [...paths, bottomHole.slice().reverse()] : paths, p => vertex(p, z, down), "bottom");
+  for (const ring of paths) {
+    for (let i = 0; i < ring.length; i++) {
+      const p = ring[i], q = ring[(i + 1) % ring.length];
+      const np = lower.get(pointKey(p))!, nq = lower.get(pointKey(q))!;
+      vertex(p, z, np); vertex(q, z, nq); vertex(q, shoulder, nq);
+      vertex(p, z, np); vertex(q, shoulder, nq); vertex(p, shoulder, np);
+    }
+  }
+
+  // Keep the first inset several integer units wide even on tiny bevels.
+  const steps = radius ? Math.max(4, Math.min(16, Math.floor(Math.sqrt(radius * SC / 4)))) : 0;
+  for (let i = 1; i <= steps && current.length; i++) {
+    const angle = i * Math.PI / (2 * steps);
+    // Split self-touching tips before they become edges of two adjacent bands.
+    const inset = offset(paths, -radius * (1 - Math.cos(angle)));
+    const inner = C.Clipper.SimplifyPolygons(inset, C.PolyFillType.pftNonZero) as Paths;
+    const nextHeight = shoulder + radius * Math.sin(angle);
+    const upper = ringNormals(inner, angle);
+    // Reverse the inset for non-zero winding subtraction in islands(). This
+    // avoids cleaning a shared edge twice and dropping a point on just one side.
+    const band = [...current, ...inner.map(ring => ring.slice().reverse())];
+    surface(band, p => {
+      const key = pointKey(p), normal = upper.get(key);
+      if (normal) vertex(p, nextHeight, normal);
+      else vertex(p, height, lower.get(key) ?? up);
+    }, "round");
+    current = inner;
+    height = nextHeight;
+    lower = upper;
+  }
+  surface(current, p => vertex(p, height, up), "top");
+  if (!positions.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+  return g;
+}
+
+/** A straight prism, optionally rounded along its top edge. */
 export function extrude(a: Paths, depth: number, z = 0, bevel = 0): THREE.BufferGeometry | null {
+  return bevel > 0 ? extrudeArtwork(a, depth, z, bevel) : flatPrism(a, depth, z);
+}
+
+function flatPrism(a: Paths, depth: number, z: number): THREE.BufferGeometry | null {
   if (!a.length || depth <= 0.01) return null;
   const shapes = toShapes(a);
   if (!shapes.length) return null;
-  const b = Math.min(bevel, depth * 0.5);
-  const flat = (h: number, z0: number) => {
-    const g = new THREE.ExtrudeGeometry(shapes, { depth: h, bevelEnabled: false, curveSegments: 4 });
-    g.deleteAttribute("uv"); g.deleteAttribute("normal");
-    return g.translate(0, 0, z0);
-  };
-  if (b < 0.05) { const g = flat(depth, z); g.computeVertexNormals(); return g; }
-  const cap = new THREE.ExtrudeGeometry(shapes, { depth: 0.001, bevelEnabled: true, bevelThickness: b, bevelSize: b, bevelOffset: -b, bevelSegments: 4, curveSegments: 4 });
-  cap.deleteAttribute("uv"); cap.deleteAttribute("normal");
-  cap.translate(0, 0, z + depth - b); // spans z+depth-2b .. z+depth, widest at z+depth-b
-  const parts = [cap];
-  if (depth - b > 0.01) parts.unshift(flat(depth - b + 0.001, z));
-  return mergeSimple(parts);
+  const g = new THREE.ExtrudeGeometry(shapes, { depth, bevelEnabled: false, curveSegments: 4 });
+  g.deleteAttribute("uv");
+  return g.translate(0, 0, z);
 }
 
-
-/** Concatenate non-indexed geometries (position only). */
+/** Keep each part's normals when the guide and stem are joined to the lid. */
 export function mergeSimple(list: (THREE.BufferGeometry | null | undefined)[]): THREE.BufferGeometry {
-  const arrs: Float32Array[] = [];
-  let n = 0;
-  for (const g0 of list) {
-    if (!g0) continue;
-    const g = g0.index ? g0.toNonIndexed() : g0;
-    const a = g.attributes.position.array as Float32Array;
-    arrs.push(a); n += a.length;
+  const parts = list.filter((g): g is THREE.BufferGeometry => !!g).map(g => g.index ? g.toNonIndexed() : g);
+  const count = parts.reduce((n, g) => n + g.attributes.position.count, 0);
+  const positions = new Float32Array(count * 3), normals = new Float32Array(count * 3);
+  let offset = 0;
+  for (const g of parts) {
+    if (!g.attributes.normal) g.computeVertexNormals();
+    positions.set(g.attributes.position.array, offset);
+    normals.set(g.attributes.normal.array, offset);
+    offset += g.attributes.position.count * 3;
   }
-  const out = new Float32Array(n);
-  let o = 0;
-  for (const a of arrs) { out.set(a, o); o += a.length; }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(out, 3));
-  g.computeVertexNormals();
+  g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
   return g;
 }
 
@@ -369,7 +484,7 @@ export const toSvgD = (a: Paths) =>
   a.map((p) => "M" + p.map((q) => `${(q.X / SC).toFixed(2)} ${(-q.Y / SC).toFixed(2)}`).join("L") + "Z").join("");
 
 /** Cross-section of a closed mesh at height z, as filled areas. */
-export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
+export function sliceMesh(g: THREE.BufferGeometry, z: number, fill: "evenOdd" | "solid" = "evenOdd"): Paths {
   const pos = g.getAttribute("position");
   const idx = g.index;
   const n = idx ? idx.count : pos.count;
@@ -404,5 +519,10 @@ export function sliceMesh(g: THREE.BufferGeometry, z: number): Paths {
     }
     if (poly.length > 2) polys.push(poly);
   }
-  return evenOdd(fromPoints(polys));
+  // The walk above has arbitrary winding. A non-zero union before the
+  // parity fill would erase nested holes such as the top3 cross.
+  const rings = pointPaths(polys);
+  // A sculpted crown can combine several overlapping solid domes.
+  if (fill === "solid") return union(rings.map(ring => isOuter(ring) ? ring : ring.reverse()));
+  return evenOdd(rings);
 }

@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
@@ -28,9 +29,13 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/three": "^0.187.0",
+    "emojibase-data": "^17.0.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "jsdom": "31.3.0",
     "tailwindcss": "4.3.3",
+    "tsx": "4.23.16",
+    "twemoji-svg": "17.0.2",
     "typescript": "^5"
   }
 }
