@@ -12,7 +12,7 @@ import { FEET, iceShell, sculptIceCream } from "./iceCream";
 import { isIceCream } from "./starters";
 import { shapePaths } from "./shapes";
 import { textPaths } from "./fonts";
-import { colorOf, visibleLayers } from "./colors";
+import { colorOf, isCutout, visibleLayers } from "./colors";
 import { MX_STROKE, mxAngle } from "./cherryMx";
 import { keychain } from "./keychain";
 import { mxSocket, relievePost } from "./mxSocket";
@@ -23,7 +23,9 @@ import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
 
 export type Stage = "shell" | "lid" | "cap" | "switch" | "support";
-export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean; upright?: boolean }
+export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean; upright?: boolean;
+  /** picture pieces joined into this part (same colour, touching), so a click can still pick the one under the pointer */
+  members?: { idx: number; piece?: number; paths: Paths }[] }
 export interface Region {
   idx: number; color: string; paths: Paths; z: number; h: number;
   /** index into art.pieces when this is a single edited piece */ piece?: number;
@@ -112,7 +114,7 @@ export function artInMm(art: Artwork | null, d: Design): ArtGeo | null {
   if (!art || !art.layers.length) return null;
   const px = visibleLayers(art).map((l) => ({ idx: l.idx, p: layerPx(l.d) }));
   if (!px.length) return null;
-  const cutout = art.engine === "svg" || art.engine === "vtracer";
+  const cutout = isCutout(art);
   const sil0 = cutout ? union(px.flatMap((l) => l.p)) : px[0].p;
   const b = bounds(sil0);
   if (!b) return null;
@@ -200,6 +202,33 @@ function squareAt(m: [number, number], w: number, r: number, deg = 0): Paths {
 
 /** Switch angles to try, straight first. The socket is square, so ±45° covers every turn. */
 const SWITCH_ANGLES = [0, 7.5, -7.5, 15, -15, 22.5, -22.5, 30, -30, 37.5, -37.5, 45];
+
+/** Touching picture pieces of one colour print as a single piece, at the height of the biggest one, so a
+ * piece recoloured to match its surroundings blends in instead of standing up with its own edge. Only raised
+ * pieces join each other: none sinks into the button top, even in the top's colour. A piece given its own lift stays apart. */
+export function joinSameColour(regions: Region[], artClip: Paths, art: Artwork | null) {
+  const own = (r: Region) => r.piece !== undefined && !!art?.pieces?.[r.piece]?.lift;
+  const touch = (a: Paths, b: Paths) => area(intersect(offset(a, 0.2), b)) > 0.002;
+  const parent = regions.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  regions.forEach((r, i) => {
+    if (own(r)) return;
+    for (let j = i + 1; j < regions.length; j++) {
+      const o = regions[j];
+      if (!own(o) && o.color.toLowerCase() === r.color.toLowerCase() && touch(r.paths, o.paths)) parent[find(i)] = find(j);
+    }
+  });
+  const groups = new Map<number, Region[]>();
+  regions.forEach((r, i) => { const g = find(i); groups.set(g, [...(groups.get(g) ?? []), r]); });
+  return [...groups.values()].map((members) => {
+    if (members.length === 1) return { host: members[0], paths: members[0].paths, members };
+    const host = members.reduce((a, b) => (area(b.paths) > area(a.paths) ? b : a));
+    // close the hairline cracks left between the pieces, without spilling onto the colours around them
+    const others = regions.filter((r) => !members.includes(r)).flatMap((r) => r.paths);
+    const closed = offset(offset(union(members.flatMap((m) => m.paths)), 0.15), -0.15);
+    return { host, paths: subtract(intersect(closed, artClip), others), members };
+  });
+}
 
 /* ------------------------------------------------------------------ */
 /* Main build                                                          */
@@ -558,13 +587,14 @@ export function buildModel(inp: BuildInput): Model {
   if (isIceCream(d.starter)) parts.push(...sculptIceCream({ id: d.starter, lid: lidOutline, top: artTop, frame, travel: d.fit.travel, files: models?.iceCream }, d));
   else if (d.starter) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
   const flush = d.relief.style === "inlay";
-  for (const r of regions) {
-    if (r.base && !raiseBase) continue; // already there: it is the top
+  // an unraised main colour is already there: it is the top
+  for (const { host: r, paths, members } of joinSameColour(regions.filter((x) => !x.base || raiseBase), artClip, art)) {
     // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
     const extra = r.h - (flush ? inlayD + 0.02 : 0);
     const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
-    const g = extrudeArtwork(r.paths, r.h, r.z, bev);
-    if (g) parts.push({ key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`, geo: g, color: r.color, stage: "lid", print: true });
+    const g = extrudeArtwork(paths, r.h, r.z, bev);
+    if (g) parts.push({ key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`, geo: g, color: r.color, stage: "lid", print: true,
+      ...(members.length > 1 && { members: members.map((m) => ({ idx: m.idx, piece: m.piece, paths: m.paths })) }) });
   }
   for (const t of lidTexts) {
     const tt = d.texts.find((x) => x.id === t.id)!;

@@ -78,6 +78,14 @@ export const STARTERS = {
 export type Starter = keyof typeof STARTERS;
 export const STARTER_IDS = Object.keys(STARTERS) as Starter[];
 
+/** Y-up viewing angle shared by the studio and saved clicker previews. */
+export function starterDirection(starter: Starter): [number, number, number] {
+  return isIceCream(starter) ? [.17, Math.tan(ICE_CREAMS[starter].elevation * Math.PI / 180), 1]
+    : isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
+    : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
+    : starter === "macaron" ? [.18, .63, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
+}
+
 export const EXPRESSIONS = ["Happy", "Sleepy", "Excited", "Grumpy", "Shy", "Silly", "Minimal", "None"] as const;
 export const ICE_EXPRESSIONS = ["None", "Happy", "Sad", "Shocked", "Sleepy", "Excited", "Grumpy", "Silly"] as const;
 export const FLAVOURS = {

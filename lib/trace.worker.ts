@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 // Runs the image-to-svg engine (github:Amethesh/image-to-svg) off the main thread.
 import "image-to-svg/js/tracer.js";
+import { removeShadows } from "./shadows";
 
 interface Engine {
   load(w: number, h: number, data: Uint8ClampedArray): void;
@@ -12,7 +13,9 @@ const engine = new g.VectorEngine();
 self.onmessage = (e: MessageEvent) => {
   const m = e.data;
   if (m.type === "load") {
-    engine.load(m.width, m.height, new Uint8ClampedArray(m.buffer));
+    const pixels = new Uint8ClampedArray(m.buffer);
+    if (m.removeShadows) removeShadows(pixels, m.width, m.height);
+    engine.load(m.width, m.height, pixels);
     return;
   }
   if (m.type === "process") {

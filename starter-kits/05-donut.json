@@ -1,0 +1,4 @@
+{
+  "name": "Donut",
+  "svg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 200 200\"><circle cx=\"100\" cy=\"100\" r=\"90\" fill=\"#e0a96d\"/><path d=\"M100 20 c40 0 74 26 74 70 c0 18-10 18-18 30 c-10 16-26 6-40 16 c-14 10-30 0-44-6 c-18-8-38 0-44-18 c-6-16 0-30 0-44 c4-26 34-48 72-48z\" fill=\"#f48fb1\"/><circle cx=\"100\" cy=\"100\" r=\"26\" fill=\"#fff\" /><g stroke-width=\"6\" stroke-linecap=\"round\"><path d=\"M62 60 l10 6\" stroke=\"#fff176\"/><path d=\"M130 52 l8-8\" stroke=\"#81d4fa\"/><path d=\"M150 96 l10 2\" stroke=\"#fff\"/><path d=\"M56 108 l-4 10\" stroke=\"#81d4fa\"/><path d=\"M120 140 l10 4\" stroke=\"#fff176\"/><path d=\"M84 46 l-2 10\" stroke=\"#fff\"/></g></svg>"
+}

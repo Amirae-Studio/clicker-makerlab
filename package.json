@@ -12,7 +12,6 @@
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
-    "@visioncortex/vtracer": "1.0.0",
     "clipper-lib": "^6.4.2",
     "image-to-svg": "github:Amethesh/image-to-svg",
     "jszip": "^3.10.2",

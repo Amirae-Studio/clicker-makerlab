@@ -24,7 +24,6 @@ export const BASE_TRACE: TraceOpts = {
 };
 
 export interface Swatch { r: number; g: number; b: number; count: number }
-export type Tracer = "custom" | "vtracer";
 export interface PieceEdit { idx: number; x: number; y: number; color?: string; lift?: number; hide?: boolean }
 
 export interface Artwork {
@@ -32,16 +31,19 @@ export interface Artwork {
   source: "photo" | "vector" | "emoji" | "wordart" | "sticker";
   twemoji?: string;       // Unicode hex sequence, absent for older font-rendered emoji
   src: string;            // original image data URL
-  engine?: Tracer | "svg"; // older projects used the custom tracer
+  /** "svg" keeps the original paths. Absent in older projects, which were traced. See isCutout for retired values. */
+  engine?: "custom" | "svg";
   svgFallback?: boolean;
   width: number; height: number;
   preset: TracePreset;
   colors: number;          // requested colour count
   smoothing: number;
+  /** shadows and shading were evened out before tracing */
+  removeShadows?: boolean;
   palette: Swatch[];
   borderLabel: number;
   mapping: number[];       // palette index -> target index, -1 removed
-  /** Custom layers are stacked. SVG and VTracer keep one cutout per original colour. */
+  /** Traced layers are stacked. SVGs keep one cutout per original colour. */
   layers: { idx: number; d: string }[];
   recolor: Record<number, string>;
   lift: Record<number, number>; // per colour extra height (mm)

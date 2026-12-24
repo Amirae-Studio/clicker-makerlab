@@ -13,6 +13,11 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${body.variable} ${fredoka.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{
+          __html: 'try{if(localStorage.getItem("clicker-labs.theme")==="dark")document.documentElement.classList.add("dark")}catch{}',
+        }} />
+      </head>
       <body className="h-full overflow-hidden">{children}</body>
     </html>
   );

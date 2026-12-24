@@ -1,6 +1,6 @@
 "use client";
-import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts, type Tracer } from "./types";
-import { vectorizePixels, vtracerOptions } from "./vtracer";
+import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts } from "./types";
+import { isCutout } from "./colors";
 
 type Progress = (stage: string, pct: number) => void;
 
@@ -58,18 +58,18 @@ export function optsFor(preset: TracePreset, colors: number, smoothing: number):
 /** Run (or re-run) the tracer. The engine keeps its quantisation between calls, so recolour/merge passes are quick. */
 export async function trace(
   src: string, preset: TracePreset, colors: number, smoothing: number, mapping: number[] | null, quantId: number,
-  progress?: (stage: string, pct: number) => void,
+  removeShadows: boolean, progress?: (stage: string, pct: number) => void,
 ): Promise<Result & { transparentEdge: number; reloaded: boolean }> {
   const w = getWorker();
   const max = TRACE_PRESETS[preset].o.maxSize;
-  const key = `${max}:${src}`;
+  const key = `${max}:${removeShadows}:${src}`;
   const reloaded = key !== loadedKey;
   let transparentEdge = 0;
   if (reloaded) {
     const r = await rasterize(src, max);
     transparentEdge = r.transparentEdge;
     const buf = r.data.data.slice().buffer;
-    w.postMessage({ type: "load", width: r.data.width, height: r.data.height, buffer: buf }, [buf]);
+    w.postMessage({ type: "load", width: r.data.width, height: r.data.height, buffer: buf, removeShadows }, [buf]);
     loadedKey = key;
     mapping = null;
   }
@@ -85,38 +85,23 @@ function initialMapping(palette: Swatch[]) {
   return palette.map((_, i) => i);
 }
 
-/** Always start from the same source image and resolution for both tracers. */
 export async function makeArtwork(
   src: string, name: string, source: Artwork["source"], preset: TracePreset = "cartoon", colors = 10,
-  progress?: Progress, engine: Tracer = "custom", smoothing = 1, removeBackground?: boolean,
+  progress?: Progress, smoothing = 1, removeBackground?: boolean, removeShadows = false,
 ): Promise<Artwork> {
-  let first: Result & { transparentEdge: number };
-  if (engine === "vtracer") {
-    progress?.("Tracing with VTracer", 0.15);
-    const { data, transparentEdge } = await rasterize(src, TRACE_PRESETS[preset].o.maxSize);
-    const svg = await vectorizePixels(data, vtracerOptions(preset, optsFor(preset, colors, smoothing)));
-    progress?.("Preparing colour regions", 0.82);
-    const { readSvg } = await import("./svg");
-    const shapes = readSvg(svg, true);
-    if (!shapes) throw new Error("Try fewer colours.");
-    first = { ...shapes, quantId: -1, transparentEdge };
-  } else {
-    loadedKey = "";
-    first = await trace(src, preset, colors, smoothing, null, -1, progress);
-  }
+  loadedKey = "";
+  const res = await trace(src, preset, colors, smoothing, null, -1, removeShadows, progress);
   // The background colour stays in the trace: only its pieces that touch the picture's edge are dropped
   // (in artInMm), so the same colour inside the picture, like the white of an eye, is kept.
-  const dropBg = first.borderLabel >= 0 && first.palette.length > 1 && (removeBackground ?? first.transparentEdge < 0.5);
-  const mapping = initialMapping(first.palette);
-  const res = first;
+  const dropBg = res.borderLabel >= 0 && res.palette.length > 1 && (removeBackground ?? res.transparentEdge < 0.5);
   return {
-    name, source, src, engine, width: res.width, height: res.height, preset, colors, smoothing,
-    palette: res.palette, borderLabel: res.borderLabel, mapping, layers: res.layers,
+    name, source, src, engine: "custom", width: res.width, height: res.height, preset, colors, smoothing, removeShadows,
+    palette: res.palette, borderLabel: res.borderLabel, mapping: initialMapping(res.palette), layers: res.layers,
     recolor: {}, lift: {}, pieces: [], quantId: res.quantId, dropBg,
   };
 }
 
-type Change = Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "mapping" | "dropBg">> & { engine?: Tracer };
+type Change = Partial<Pick<Artwork, "preset" | "colors" | "smoothing" | "removeShadows" | "mapping" | "dropBg">>;
 
 export async function retrace(a: Artwork, change: Change, progress?: Progress): Promise<Artwork> {
   const next = { ...a, ...change };
@@ -125,32 +110,27 @@ export async function retrace(a: Artwork, change: Change, progress?: Progress): 
     next.mapping = a.mapping.map((t, i) => (i === a.borderLabel ? i : t));
   }
   if (a.engine === "svg") return { ...next, engine: "svg" };
-  const engine = change.engine ?? a.engine ?? "custom";
-  const quantChanged = next.preset !== a.preset || next.colors !== a.colors;
-  if (engine !== (a.engine ?? "custom") || quantChanged || (engine === "vtracer" && next.smoothing !== a.smoothing)) {
-    const traced = await makeArtwork(a.src, a.name, a.source, next.preset, next.colors, progress, engine, next.smoothing, next.dropBg);
-    if (engine === "vtracer" && a.engine === engine && !quantChanged &&
-        traced.palette.length === a.palette.length && traced.palette.every((c, i) =>
-          c.r === a.palette[i].r && c.g === a.palette[i].g && c.b === a.palette[i].b)) {
-      return { ...next, layers: traced.layers, palette: traced.palette, borderLabel: traced.borderLabel };
-    }
-    return { ...a, ...traced };
+  const removeShadows = !!next.removeShadows;
+  const cutout = isCutout(a);
+  if (next.preset !== a.preset || next.colors !== a.colors || removeShadows !== !!a.removeShadows ||
+      (cutout && next.smoothing !== a.smoothing)) {
+    return { ...a, ...await makeArtwork(a.src, a.name, a.source, next.preset, next.colors, progress, next.smoothing, next.dropBg, removeShadows) };
   }
-  if (engine === "vtracer") return next;
-  let res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, a.quantId, progress);
+  if (cutout) return next; // each colour is its own shape already, so hiding or merging needs no new trace
+  let res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, a.quantId, removeShadows, progress);
   if (res.reloaded || res.quantId !== a.quantId) {
     // A saved project or an undo may have restored a previous worker session.
-    res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, res.quantId, progress);
+    res = await trace(a.src, a.preset, a.colors, next.smoothing, next.mapping, res.quantId, removeShadows, progress);
   }
   return { ...next, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
 }
 
-export async function makeSvg(text: string, name: string, source: "vector" | "emoji" | "sticker", progress?: Progress, engine: Tracer = "custom"): Promise<Artwork> {
+export async function makeSvg(text: string, name: string, source: "vector" | "emoji" | "sticker", progress?: Progress): Promise<Artwork> {
   progress?.("Reading SVG paths", 0.3);
   const { readSvg } = await import("./svg");
   const shapes = readSvg(text);
   if (!shapes) {
-    const traced = await makeArtwork(await svgToPng(text), name, source, "logo", 4, progress, engine);
+    const traced = await makeArtwork(await svgToPng(text), name, source, "logo", 4, progress);
     return { ...traced, svgFallback: true };
   }
   return {
@@ -161,10 +141,10 @@ export async function makeSvg(text: string, name: string, source: "vector" | "em
   };
 }
 
-export async function artworkFromFile(f: File, progress?: Progress, engine: Tracer = "custom") {
+export async function artworkFromFile(f: File, progress?: Progress) {
   const name = f.name || "pasted";
-  if (f.type === "image/svg+xml" || /\.svg$/i.test(name)) return makeSvg(await f.text(), name, "vector", progress, engine);
-  return makeArtwork(await fileToDataUrl(f), name, "photo", "cartoon", 4, progress, engine);
+  if (f.type === "image/svg+xml" || /\.svg$/i.test(name)) return makeSvg(await f.text(), name, "vector", progress);
+  return makeArtwork(await fileToDataUrl(f), name, "photo", "cartoon", 4, progress);
 }
 
 export function twemojiUrl(hexcode: string) {

@@ -1,23 +1,25 @@
 "use client";
 import dynamic from "next/dynamic";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
-  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play, Hand,
 } from "lucide-react";
-import { DEFAULT_DESIGN, BEDS, edgePicture, migrateDesign, starterDesign, type Artwork, type PieceEdit, type Tracer } from "@/lib/types";
+import { DEFAULT_DESIGN, BEDS, edgePicture, starterDesign, type Artwork, type PieceEdit } from "@/lib/types";
 import type { SwitchName } from "@/lib/clickSound";
 import type { SwitchView } from "@/lib/cherryMx";
+import { HAND_CREDIT, HAND_LENGTH } from "@/lib/hand";
+import { readKitItem, type Project } from "@/lib/starterKits";
 import type { Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
 import { mmToArt } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
-import type { Paths } from "@/lib/geom";
-import { export3mf, exportStlZip, download } from "@/lib/export3mf";
+import { pickerPalette, replaceFilament } from "@/lib/colors";
+import { export3mf, exportStlZip, download, filamentColors, printGroups } from "@/lib/export3mf";
 import { useHistory } from "./useHistory";
 import { FitDialog, type ExportState, type Format } from "./FitDialog";
 import { useModel } from "./useModel";
-import { Btn, cx } from "./ui";
+import { Btn, ColorPick, cx, PaletteContext } from "./ui";
 import { Logo } from "./Logo";
 import ArtworkPanel, { ArtColoursPanel } from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
@@ -56,13 +58,13 @@ const GROUPS: { label: string; tools: { id: Tab; label: string; icon: React.Reac
 const TABS = GROUPS.flatMap((g) => g.tools);
 
 export default function Studio() {
-  const h = useHistory({ design: DEFAULT_DESIGN, art: null });
-  const { design, art, setDesign, setArt } = h;
-  const [tracer, setTracer] = useState<Tracer>("custom");
+  const h = useHistory({ name: "my-clicker", design: DEFAULT_DESIGN, art: null });
+  const { design, art, name, locked, setDesign, setArt, setName, setLocked } = h;
   const [tab, setTab] = useState<Tab | null>("art");
   const [view, setView] = useState<"3d" | "2d">("3d");
   const [exploded, setExploded] = useState(true);
   const [slice, setSlice] = useState(false);
+  const [hand, setHand] = useState(false);
   const [play, setPlay] = useState(false);
   const [mxName, setMxName] = useState<SwitchName>("Blue");
   const [mxView, setMxView] = useState<SwitchView | null>("cutaway");
@@ -72,13 +74,22 @@ export default function Studio() {
   const inspection = play ? playView : tab === "switch" ? mxView : null;
   const split = !play && (inspection ? inspection === "exploded" : exploded);
   const cut = inspection ? inspection === "cutaway" : slice;
+  // the hand holds the whole clicker, so pulling it apart, cutting it or inspecting the switch puts the hand away
+  const inHand = hand && !split && !cut && !inspection;
+  const toggleHand = () => { setHand(!inHand); if (!inHand) { setMxView(null); setExploded(false); setSlice(false); } };
   const changeView = (mode: SwitchView) => { setView("3d"); setMxView(mode); };
   const startPlay = () => { setPlayView(inspection === "exploded" ? null : inspection); setPlay(true); setView("3d"); setBedOpen(false); setTab(null); };
   const endPlay = useCallback(() => setPlay(false), []);
-  const [dark, setDark] = useState(false);
+  // The layout applies the saved theme before the loading screen paints.
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+  const chooseTheme = (next: boolean) => {
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      localStorage.setItem("clicker-labs.theme", next ? "dark" : "light");
+    } catch { /* Keep the choice for this session if storage is blocked. */ }
+  };
   const [selected, setSelected] = useState<string | null>(null);
-  const [name, setName] = useState("my-clicker");
-  const [locked, setLocked] = useState<Paths | null>(null);
   const [bedOpen, setBedOpen] = useState(false);
   const [exporting, setExporting] = useState<ExportState | null>(null);
   const exportId = useRef(0);
@@ -96,21 +107,18 @@ export default function Studio() {
     return () => q.removeEventListener("change", on);
   }, []);
 
-  useEffect(() => { document.documentElement.classList.toggle("dark", dark); }, [dark]);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
 
   // all the heavy geometry runs in a web worker, so the page never freezes
-  const { model, building, checkExport, error: modelError } = useModel(design, art, locked, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
+  const { model, building, checkExport, error: modelError } = useModel(design, art, locked ?? null, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
 
   // A recessed picture is built from the cap outline. Freezing the larger
   // shell as the input would add the wall and clearance a second time.
   const freezeCap = !!art && edgePicture(design) && design.mech.kind === "stem";
-  /* eslint-disable react-hooks/set-state-in-effect -- capture the outline at the moment the footprint is frozen */
   useEffect(() => {
-    if (design.shape.lock && !locked && model) setLocked(freezeCap ? model.lidOutline : model.outline);
-    if (!design.shape.lock && locked) setLocked(null);
-  }, [design.shape.lock, freezeCap, locked, model]);
-  /* eslint-enable react-hooks/set-state-in-effect */
+    if (design.shape.lock && !locked && model && !building) setLocked(freezeCap ? model.lidOutline : model.outline);
+    if (!design.shape.lock && locked) setLocked(undefined);
+  }, [design.shape.lock, freezeCap, locked, model, building, setLocked]);
 
   // picked pieces must still exist in the picture
   const pick = art ? picked.filter((q) => art.pieces?.[q.piece]?.idx === q.idx) : [];
@@ -141,19 +149,29 @@ export default function Studio() {
   const { reset } = h;
   const onNewArt = useCallback((a: Artwork) => {
     if (design.starter) {
-      reset({ design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
+      reset({ name, design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
     } else setArt(a);
     setView("3d");
-  }, [design, reset, setArt]);
+  }, [design, name, reset, setArt]);
 
-  const onStarter = (id: Starter) => {
-    if (design.starter !== id) reset({ design: starterDesign(id, design), art: null });
+  const showClicker = () => {
     closePick();
     setSelected(null);
     setView("3d");
     setExploded(false);
     setSlice(false);
     if (!wide) setTab(null);
+  };
+
+  const onStarter = (id: Starter) => {
+    if (design.starter !== id) reset({ name, design: starterDesign(id, design), art: null });
+    showClicker();
+  };
+
+  const project: Project = { v: 1, name, design, art, locked: design.shape.lock ? locked : undefined };
+  const openProject = (item: Project) => {
+    reset({ name: item.name, design: item.design, art: item.art, locked: item.locked });
+    showClicker();
   };
 
   // keyboard + paste
@@ -168,11 +186,11 @@ export default function Studio() {
       const f = [...(e.clipboardData?.files ?? [])].find((x) => x.type.startsWith("image/"));
       if (!f) return;
       setToast("Reading your pasted picture…");
-      try { onNewArt(await artworkFromFile(f, undefined, tracer)); } catch { setToast("Couldn't read that picture"); }
+      try { onNewArt(await artworkFromFile(f)); } catch { setToast("Couldn't read that picture"); }
     };
     window.addEventListener("keydown", k); window.addEventListener("paste", p);
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("paste", p); };
-  }, [h, onNewArt, tracer, exporting]);
+  }, [h, onNewArt, exporting]);
 
   const bed = BEDS.find((b) => b.id === design.bed) ?? BEDS[0];
   const doExport = async (format: Format, optimize = false) => {
@@ -187,7 +205,7 @@ export default function Studio() {
         return;
       }
       if (repair) {
-        reset({ design: repair.design, art });
+        reset({ name, design: repair.design, art, locked });
         setExporting({ format, phase: "fixed", changes: repair.changes });
         return;
       }
@@ -204,18 +222,16 @@ export default function Studio() {
       if (id === exportId.current) setExporting({ format, phase: "error", message: error instanceof Error ? error.message : "Couldn’t verify or pack the model." });
     }
   };
-  const save = () => download(new Blob([JSON.stringify({ v: 1, name, design, art })], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
+  const save = () => download(new Blob([JSON.stringify(project)], { type: "application/json" }), `${name || "clicker"}.makerlab.json`);
   const load = () => {
     const i = document.createElement("input");
     i.type = "file"; i.accept = ".json";
     i.onchange = async () => {
       const f = i.files?.[0]; if (!f) return;
       try {
-        const j = JSON.parse(await f.text());
-        const opened = migrateDesign(j.design);
-        h.reset({ design: opened, art: opened.starter ? null : j.art ?? null });
-        if (opened.starter) { setView("3d"); setExploded(false); setSlice(false); }
-        if (j.name) setName(j.name);
+        const item = readKitItem(JSON.parse(await f.text()), name);
+        if (!item || !("design" in item)) throw new Error();
+        openProject(item);
         setToast("Project opened");
       } catch { setToast("That file isn't a Clicker Labs project"); }
     };
@@ -254,7 +270,12 @@ export default function Studio() {
   const card = "rounded-2xl border border-line bg-panel/95 shadow-soft backdrop-blur";
   // "auto" is the dark textured build sheet, which reads well in both themes
   const plate = design.colors.plate === "auto" ? "#2b2e34" : design.colors.plate;
-  const filaments = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
+  const palette = useMemo(() => pickerPalette(model ? filamentColors(printGroups(model.parts)) : [], art), [model, art]);
+  const { filaments } = palette;
+  const changeFilament = (from: string, to: string) => {
+    if (building || from === to.toLowerCase()) return;
+    reset({ name, locked, ...replaceFilament(design, art, from, to) });
+  };
   const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
   const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
 
@@ -278,12 +299,12 @@ export default function Studio() {
         <div className="hidden items-center gap-0.5 border-l border-line pl-2 md:flex">
           <Btn variant="ghost" className="!px-2" onClick={h.undo} disabled={!h.canUndo} title="Undo (Ctrl+Z)"><Undo2 className="size-4" /></Btn>
           <Btn variant="ghost" className="!px-2" onClick={h.redo} disabled={!h.canRedo} title="Redo (Ctrl+Shift+Z)"><Redo2 className="size-4" /></Btn>
-          <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ design: DEFAULT_DESIGN, art: null }); setSelected(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
+          <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ name, design: DEFAULT_DESIGN, art: null }); setSelected(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
         </div>
         <div className="flex-1" />
         <div className="flex rounded-full bg-sunk p-[3px]" role="group" aria-label="Theme">
-          <button type="button" title="Light" aria-pressed={!dark} onClick={() => setDark(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
-          <button type="button" title="Dark" aria-pressed={dark} onClick={() => setDark(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
+          <button type="button" title="Light" aria-pressed={!dark} onClick={() => chooseTheme(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
+          <button type="button" title="Dark" aria-pressed={dark} onClick={() => chooseTheme(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
         </div>
         <div className="relative">
           <button type="button" onClick={() => setBedOpen(!bedOpen)} title="Printer bed"
@@ -336,7 +357,7 @@ export default function Studio() {
             starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             mxName={mxName} onMxName={setMxName}
-            opts={{ exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed, plate, dark }} />
+            opts={{ hand: inHand, exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed, plate, dark }} />
         ) : (
           <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}
             onSelect={pickText}
@@ -353,6 +374,7 @@ export default function Studio() {
           </div>
         )}
 
+        <PaletteContext value={palette}>
         {/* floating panel */}
         {cur && tab !== "art" && (
           <section key={tab} className={cx(panelBox, "pop-in", compactSwitch && "!top-auto bottom-2 !max-h-[44%] !w-[calc(100%-24px)]")}>
@@ -364,7 +386,7 @@ export default function Studio() {
         <section className={cx(panelBox, tab !== "art" && "hidden")}>
           {panelHead("Picture")}
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <ArtworkPanel starter={design.starter} onStarter={onStarter} tracer={tracer} setTracer={setTracer} art={art} setArt={setArt} onNewArt={onNewArt}>
+            <ArtworkPanel model={building ? null : model} project={project} onProject={openProject} onStarter={onStarter} setArt={setArt} onNewArt={onNewArt}>
               {design.starter ? <StarterPanel {...props} /> : <ArtPlacementPanel {...props} />}
             </ArtworkPanel>
           </div>
@@ -373,13 +395,14 @@ export default function Studio() {
         {!play && <>
         {/* view controls */}
         <div className={cx(card, "absolute right-3 top-3 z-10 flex items-center gap-0.5 p-1")}>
-          <button type="button" className={seg(view === "2d")} onClick={() => setView("2d")}><Square className="size-3.5" />Flat</button>
-          <button type="button" className={seg(view === "3d")} onClick={() => setView("3d")}><Box className="size-3.5" />3D</button>
+          <button type="button" className={seg(view === "2d")} onClick={() => setView("2d")}><Square className="size-3.5" /><span className="sr-only sm:not-sr-only">Flat</span></button>
+          <button type="button" className={seg(view === "3d")} onClick={() => setView("3d")}><Box className="size-3.5" /><span className="sr-only sm:not-sr-only">3D</span></button>
           {view === "3d" && (
             <>
               <span className="mx-1 h-5 w-px bg-line" />
-              <button type="button" aria-pressed={split} title={split ? "Put the parts back together" : "Pull the parts apart"} className={tog(split)} onClick={() => { setMxView(null); setExploded(!split); setSlice(inspection ? false : cut); }}><UnfoldVertical className="size-3.5" />Explode</button>
-              <button type="button" aria-pressed={cut} title="Cut it in half to see inside" className={tog(cut)} onClick={() => { setMxView(null); setSlice(!cut); setExploded(inspection ? false : split); }}><Scissors className="size-3.5" />Slice</button>
+              <button type="button" aria-pressed={split} title={split ? "Put the parts back together" : "Pull the parts apart"} className={tog(split)} onClick={() => { setMxView(null); setExploded(!split); setSlice(inspection ? false : cut); }}><UnfoldVertical className="size-3.5" /><span className="sr-only sm:not-sr-only">Explode</span></button>
+              <button type="button" aria-pressed={cut} title="Cut it in half to see inside" className={tog(cut)} onClick={() => { setMxView(null); setSlice(!cut); setExploded(inspection ? false : split); }}><Scissors className="size-3.5" /><span className="sr-only sm:not-sr-only">Slice</span></button>
+              <button type="button" aria-pressed={inHand} title="See its real size on a hand" className={tog(inHand)} onClick={toggleHand}><Hand className="size-3.5" /><span className="sr-only sm:not-sr-only">Scale</span></button>
             </>
           )}
           <span className="mx-1 h-5 w-px bg-line" />
@@ -387,7 +410,15 @@ export default function Studio() {
         </div>
 
         {/* status */}
-        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2">
+        <div className="pointer-events-none absolute bottom-3 left-1/2 z-10 flex w-max max-w-[calc(100%-24px)] -translate-x-1/2 flex-col items-center gap-2">
+          {inHand && view === "3d" && !compactSwitch && (
+            <div className={cx(card, "px-3.5 py-2 text-center text-xs font-semibold text-ink-2")}>
+              Average adult hand, {HAND_LENGTH / 10} cm long
+              <span className="pointer-events-auto ml-2 text-[10px] font-medium text-muted">
+                <a className="underline" href={HAND_CREDIT.source} target="_blank" rel="noreferrer">Model</a> by {HAND_CREDIT.author} · <a className="underline" href={HAND_CREDIT.license} target="_blank" rel="noreferrer">CC BY 4.0</a>
+              </span>
+            </div>
+          )}
           {compactSwitch ? null : inspection === "isolated" && view === "3d" ? (
             <span className={cx(card, "px-3.5 py-2 text-xs font-semibold text-ink-2")}>Cherry MX {mxName} · 15.65 × 16.95 × 18.05 mm</span>
           ) : model && (
@@ -417,19 +448,20 @@ export default function Studio() {
             </div>
           ))}
           {!inspection && filaments.length > 0 && (
-            <div className={cx(card, "hidden px-3 pb-3 pt-2.5 lg:block")}>
-              <div className="mb-2 text-xs font-semibold text-muted">Load these filaments</div>
-              <div className="grid grid-cols-4 gap-x-1.5 gap-y-2">
+            <div className={cx(card, "pointer-events-auto hidden px-3 pb-3 pt-2.5 lg:block")}>
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-muted">
+                Load these filaments <Paintbrush className="size-3.5" />
+              </div>
+              <div className="scroll-thin grid max-h-[calc(100dvh-180px)] grid-cols-4 gap-x-1.5 gap-y-2 overflow-y-auto py-1">
                 {filaments.map((c, i) => (
-                  <div key={c} className="flex flex-col items-center gap-1 text-[10.5px] font-semibold tabular-nums text-muted" title={c}>
-                    <span className="spool" style={{ "--c": c } as React.CSSProperties} />{i + 1}
-                  </div>
+                  <ColorPick key={c} spool={i + 1} value={c} disabled={building} onChange={to => changeFilament(c, to)} />
                 ))}
               </div>
             </div>
           )}
         </div>
         </>}
+        </PaletteContext>
         {toast && <div className="pop-in absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-semibold text-panel shadow-soft">{toast}</div>}
       </main>
       </div>

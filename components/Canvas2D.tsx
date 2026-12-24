@@ -141,7 +141,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
         {/* artwork: drag to move it, click a colour to edit it */}
         <g className={artMovable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}>
           {model.regions.map((r) => (
-            <path key={`${r.idx}-${r.piece ?? "x"}`} d={D(r.paths)} fill={r.color} fillRule="evenodd"
+            <path key={`${r.idx}-${r.piece ?? "x"}`} d={D(r.paths)} fill={r.color} fillRule="evenodd" stroke={r.color} strokeWidth={unit * .5} strokeLinejoin="round"
               onPointerDown={(e) => start(e, { kind: artMovable ? "art" : "pick", idx: r.idx, piece: r.piece, ox: design.shape.artX, oy: design.shape.artY })} />
           ))}
           {model.regions.filter((r) => picked.some((q) => r.idx === q.idx && r.piece === q.piece)).map((r) => (

@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { convertPixels } from "@visioncortex/vtracer";
 import { JSDOM } from "jsdom";
 import "tsx";
 
 const { DOMParser, XMLSerializer } = new JSDOM("").window;
 Object.assign(globalThis, { DOMParser, XMLSerializer });
 const { readSvg } = await import("../lib/svg.ts");
-const { makeSvg, optsFor, retrace } = await import("../lib/vectorize.ts");
-const { vtracerOptions } = await import("../lib/vtracer.ts");
+const { makeSvg, retrace } = await import("../lib/vectorize.ts");
 const { visibleLayers, rgbHex } = await import("../lib/colors.ts");
 const { artInMm, buildModel } = await import("../lib/build.ts");
 const { DEFAULT_DESIGN } = await import("../lib/types.ts");
+const { readKitItem } = await import("../lib/starterKits.ts");
 const { area, intersect, offset, subtract, union } = await import("../lib/geom.ts");
 
 test("the original kiss emoji produces distinct 3D heart and shadow parts", async () => {
@@ -110,20 +109,25 @@ test("SVG holes, stroked paths, clipping and unsupported effects", () => {
   assert.equal(parse('<linearGradient id="a"/><circle fill="url(#a)" r="4"/>'), null);
 });
 
-test("VTracer cutouts stay inside the image and preserve removable backgrounds", () => {
-  const n = 160, rgba = new Uint8Array(n * n * 4);
-  for (let i = 0; i < n * n; i++) {
-    const x = i % n - 80, y = Math.floor(i / n) - 80, r = Math.hypot(x, y);
-    rgba.set(r > 65 ? [255,255,255,255] : r < 20 ? [100,20,90,255] : x < 0 ? [0,200,55,255] : [255,0,0,255], 4 * i);
-  }
-  for (const preset of ["cartoon", "photo", "logo", "poster", "ink", "lowpoly", "pixel"]) {
-    const options = vtracerOptions(preset, optsFor(preset, 4, 1));
-    const result = readSvg(convertPixels(rgba, n, n, options), true);
-    assert.equal(result.palette.length, 4, preset);
-    assert.equal(result.borderLabel, 0, preset);
-    const coverage = result.palette.reduce((sum, c) => sum + c.count, 0);
-    assert.ok(coverage <= n * n + 1 && coverage > n * n * 0.99, preset);
-  }
+test("projects from a tracer that no longer exists still open with every colour in place", async () => {
+  // they saved separate cutouts like an SVG does, not the stacked layers of today's tracer
+  const saved = {
+    name: "old", source: "photo", src: "data:image/png;base64,AAAA", engine: "retired", width: 100, height: 100,
+    preset: "cartoon", colors: 3, smoothing: 1, borderLabel: -1, dropBg: false, quantId: -1,
+    palette: [{ r: 255, g: 0, b: 0, count: 5000 }, { r: 0, g: 0, b: 255, count: 5000 }], mapping: [0, 1],
+    layers: [{ idx: 0, d: "M0 0L50 0L50 100L0 100Z" }, { idx: 1, d: "M50 0L100 0L100 100L50 100Z" }],
+    recolor: {}, lift: {}, pieces: [],
+  };
+  const { art } = readKitItem({ name: "old", design: DEFAULT_DESIGN, art: saved }, "old");
+  const geo = artInMm(art, DEFAULT_DESIGN);
+  assert.equal(geo.regions.length, 2);
+  const [red, blue] = geo.regions.map(r => area(r.paths));
+  assert.ok(Math.abs(red / blue - 1) < 0.02, `${red} ${blue}`);
+  assert.ok(Math.abs(area(geo.silhouette) / (red + blue) - 1) < 0.02);
+  // merging and hiding colours needs no new trace, so the saved shapes stay as they were
+  const merged = await retrace(art, { mapping: [0, 0] });
+  assert.equal(visibleLayers(merged).length, 1);
+  assert.deepEqual(merged.layers, art.layers);
 });
 
 test("removing the background keeps the same colour where the picture encloses it", async () => {

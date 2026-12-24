@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import { type Paths, type Pt, SC, toPts, offset, mainContour, resample, isOuter } from "./geom";
+import { easeAlong, isWallPattern, MAX_ASPECT, MAX_OVERHANG, outwardRoom, WALL_PATTERNS, type WallPattern } from "./wallPatterns";
 
 /** Surface textures that can be sculpted into the outside wall of the shell. */
 export type Texture =
   | "smooth" | "fluted" | "scallop" | "swirl" | "rings" | "knurl"
-  | "bubbles" | "bricks" | "quilt" | "zigzag" | "waves" | "pleats" | "custom";
+  | "bubbles" | "bricks" | "quilt" | "zigzag" | "waves" | "pleats" | "custom" | WallPattern;
 
 export const TEXTURES: { id: Texture; label: string; hint: string }[] = [
   { id: "smooth", label: "Silky", hint: "Plain & clean" },
@@ -19,6 +20,7 @@ export const TEXTURES: { id: Texture; label: string; hint: string }[] = [
   { id: "zigzag", label: "Chevron", hint: "Zigzag ribs" },
   { id: "waves", label: "Ocean", hint: "Rolling waves" },
   { id: "pleats", label: "Pleats", hint: "Sharp folds" },
+  ...(Object.keys(WALL_PATTERNS) as WallPattern[]).map((id) => ({ id, label: WALL_PATTERNS[id].label, hint: WALL_PATTERNS[id].hint })),
   { id: "custom", label: "Your own", hint: "Upload, word or artwork" },
 ];
 
@@ -29,8 +31,12 @@ const fr = (x: number) => x - Math.floor(x);
 const sstep = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const tri = (x: number) => 1 - Math.abs(2 * fr(x) - 1);
 
-/** Texture height in 0..1 for around-coordinate u (periods) and up-coordinate v (periods). */
-export function texture(kind: Texture, u: number, v: number, twist: number, tile?: TileSampler | null): number {
+/**
+ * Texture height in 0..1 for around-coordinate u (periods) and up-coordinate v (periods).
+ * `wall` is the whole wall in periods, for patterns that vary from one repeat to the next.
+ */
+export function texture(kind: Texture, u: number, v: number, twist: number, tile?: TileSampler | null, wall = { around: 4, rows: 2 }): number {
+  if (isWallPattern(kind)) return WALL_PATTERNS[kind].height(u, v, wall);
   switch (kind) {
     case "custom": return tile ? tile(fr(u), fr(v)) : 0;
     case "smooth": return 0;
@@ -298,18 +304,27 @@ export function bottomRadius(want: number, height: number, wall: number, floor: 
  * open top. Built as one closed solid (or two stacked solids with a band).
  */
 export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGeometry; band: THREE.BufferGeometry | null; inner: Paths } | null {
-  const main = mainContour(outline);
+  let main = mainContour(outline);
   if (!main) return null;
   const inner0 = mainContour(o.inner ?? offset([main], -o.wall));
   if (!inner0) return null;
 
   const H = snap(o.height); // Match the rounded ring heights to avoid a duplicate top row.
+  const r = Math.max(0, Math.min(o.soft, o.wall * 0.7, H / 4));
+  const rb = bottomRadius(o.softBottom ?? o.soft, H, o.wall, o.floor);
   const custom = o.texture === "custom" && o.tile;
   const textured = o.texture !== "smooth" && o.depth > 0;
+  const pattern = isWallPattern(o.texture) ? WALL_PATTERNS[o.texture] : null;
+  if (pattern) {
+    // Rounding the rim pulls a sharp point in past its own sides, which folds
+    // the wall and leaves holes. Blunt points to about a nozzle width here, and
+    // `within` below eases the rounding where the outline is still narrow.
+    main = mainContour(offset(offset([main], -0.4), 0.4)) ?? main;
+  }
   // the smallest repeat on the wall decides how fine the mesh has to be; a picture tile has
   // finer features than its own width, so it counts as half as wide
-  const feature = custom ? Math.min(o.period, o.period * o.tile!.aspect) * (o.scatter ? 1 - Math.min(1, o.scatter.sizeMix) * 0.55 : 1) / 2 : o.period;
-  let step = textured ? meshStep(o.detail ?? 2, feature) : o.grain ?? 0.45;
+  const feature = custom ? Math.min(o.period, o.period * o.tile!.aspect) * (o.scatter ? 1 - Math.min(1, o.scatter.sizeMix) * 0.55 : 1) / 2 : o.period * (pattern?.fine ?? 1);
+  let step = textured ? meshStep(o.detail ?? 2, feature) * (pattern ? 0.75 : 1) : o.grain ?? 0.45;
   // keep the wall under ~300k quads (about 600k triangles)
   const mp = toPts(main);
   const L0 = mp.reduce((acc, p, i) => acc + Math.hypot(mp[(i + 1) % mp.length][0] - p[0], mp[(i + 1) % mp.length][1] - p[1]), 0);
@@ -339,7 +354,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
   const cellW = L / reps, tileW = Math.max(0.5, cellW - gap);
   const upReps = custom
     ? Math.max(1, o.rows && o.rows > 0 ? Math.round(o.rows) : Math.round(H / Math.max(1.2, tileW * o.tile!.aspect + gap)))
-    : Math.max(1, Math.round(H / Math.max(1.2, o.period * 0.9)));
+    : Math.max(1, Math.round(H / (pattern ? Math.max(0.75, o.period * pattern.up) : Math.max(1.2, o.period * 0.9))));
   const cellH = H / upReps;
   const gu = Math.min(0.9, gap / cellW), gv = Math.min(0.9, gap / cellH);
   const gridAt = (u: number, v: number) => {
@@ -348,13 +363,11 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     return tu <= 0 || tu >= 1 || tv <= 0 || tv >= 1 ? 0 : o.tile!(tu, tv);
   };
   const lined = custom && !scat && (gap > 0 || off > 0);
-  const r = Math.max(0, Math.min(o.soft, o.wall * 0.7, H / 4));
-  const rb = bottomRadius(o.softBottom ?? o.soft, H, o.wall, o.floor);
   const fadeLen = Math.max(0.9, r + 0.4), fadeB = Math.max(0.9, rb + 0.4);
 
   // ring heights: dense if the texture changes going up, plus rounded-edge steps
   const zs = new Set<number>([0, H]);
-  const varies = !!o.bowl || (VARIES_UP.includes(o.texture) && o.depth > 0) || !!o.relief;
+  const varies = !!o.bowl || ((pattern || VARIES_UP.includes(o.texture)) && o.depth > 0) || !!o.relief;
   const dz = varies ? Math.min(textured ? step : o.grain ?? 0.4, H / 30) : H / 2;
   for (let z = 0; z < H; z += dz) zs.add(snap(z));
   const bevelSteps = 12;
@@ -374,11 +387,16 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     const ratio = o.bowl && lower ? 1 - o.bowl.depth * lower ** 1.85 / Math.hypot(x, y) : 1;
     return [snap(x * ratio), snap(y * ratio), z];
   };
-  const outerAt = (i: number, z: number): V3 => {
+  // How far the rounded edges can come in before they meet the other side.
+  const within = pattern ? outwardRoom(ring, nrm.map(([x, y]) => [-x, -y]), Math.max(r, rb) / 0.9) : null;
+  // Patterns with a gentler underside, worked out one column at a time below.
+  const eased = new Map<number, Float32Array>();
+  const outerAt = (i: number, z: number, plain = false): V3 => {
     const [x, y] = ring[i], [nx, ny] = nrm[i];
     let d = 0;
-    if (textured) d += o.depth * (scat ? scat(s[i], z) : lined ? gridAt((s[i] / L) * reps, (z / H) * upReps) : texture(o.texture, (s[i] / L) * reps, (z / H) * upReps, o.twist / upReps, o.tile)) * fade(z);
-    d -= inset(z);
+    if (pattern) d += plain ? 0 : eased.get(z)?.[i] ?? 0;
+    else if (textured) d += o.depth * (scat ? scat(s[i], z) : lined ? gridAt((s[i] / L) * reps, (z / H) * upReps) : texture(o.texture, (s[i] / L) * reps, (z / H) * upReps, o.twist / upReps, o.tile)) * fade(z);
+    d -= within ? Math.min(inset(z), within[i] * 0.9) : inset(z);
     if (o.relief) {
       const shift = o.relief(x, y, z, nx, ny);
       // Outward detailing fades near the bevel. A taper continues to the
@@ -387,6 +405,33 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     }
     return waist(x + nx * d, y + ny * d, z);
   };
+  if (pattern && textured) {
+    const deep = Math.min(o.depth, o.period * MAX_ASPECT);
+    const room = easeAlong(outwardRoom(ring, nrm, deep / 0.9), ring);
+    const wall = { around: reps, rows: upReps };
+    let below = new Float32Array(N), last = ring.map((_, i) => outerAt(i, 0, true));
+    let from = 0;
+    for (const z of Z) {
+      const now = new Float32Array(N), bare = ring.map((_, i) => outerAt(i, z, true));
+      // Look between the rings as well, or each slope starts at the nearest
+      // ring and slanted edges come out rippled.
+      const parts = Math.max(1, Math.min(4, Math.ceil((z - from) / 0.07)));
+      for (let i = 0; i < N; i++) {
+        // The bare wall may already lean out here, which leaves less for the pattern.
+        const lean = (bare[i][0] - last[i][0]) * nrm[i][0] + (bare[i][1] - last[i][1]) * nrm[i][1];
+        const rise = Math.max(0, MAX_OVERHANG * (z - from) - Math.max(0, lean)) / parts;
+        const u = (s[i] / L) * reps, most = Math.min(deep, room[i] * 0.9);
+        let d = below[i];
+        for (let k = 1; k <= parts; k++) {
+          const at = from + ((z - from) * k) / parts;
+          d = Math.min(d + rise, pattern.height(u, (at / H) * upReps, wall) * fade(at) * most);
+        }
+        now[i] = d;
+      }
+      eased.set(z, now);
+      below = now; last = bare; from = z;
+    }
+  }
   const outerNormal = (i: number, z: number): V3 => {
     const nz = z < H / 2
       ? (rb > 0 ? -Math.max(0, 1 - z / rb) : 0)

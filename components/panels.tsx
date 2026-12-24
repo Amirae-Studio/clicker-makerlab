@@ -1,18 +1,19 @@
 "use client";
-import { useMemo, useRef, useState } from "react";
+import { useContext, useMemo, useRef, useState } from "react";
 import { Plus, Trash2, Copy, Wand2, Info, Lock, Shuffle, Upload, LayoutGrid, ImageIcon, Type as TypeIcon, ChevronDown, Sparkles, Check } from "lucide-react";
 import { switches, type SwitchName } from "@/lib/clickSound";
 import { MX_STROKE, type SwitchView } from "@/lib/cherryMx";
 import { STARTERS } from "@/lib/starters";
 import { ALL_SHAPES, MAIN_SHAPES, shapeIconD, type ShapeId } from "@/lib/shapes";
 import { TEXTURES, texture, type Texture } from "@/lib/shell";
+import { isWallPattern, WALL_PATTERNS, type WallPattern } from "@/lib/wallPatterns";
 import { toSvgD } from "@/lib/geom";
 import { ALL_FONTS } from "@/lib/fonts";
 import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
 import { edgePicture, uid, DEFAULT_DESIGN as D0, FIT_PRESETS, STARTER_GAP } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
-import { Section, Slider, Toggle, Segmented, Tile, ColorPick, Btn, Note, Label, cx } from "./ui";
+import { Section, Slider, Toggle, Segmented, Tile, ColorPick, PaletteContext, Btn, Note, Label, cx } from "./ui";
 import { StarterControls, starterColours } from "./StarterControls";
 import FontPicker from "./FontPicker";
 
@@ -229,13 +230,49 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
 }
 
 /* ---------------- Shell ---------------- */
+/** The repeat a pattern looks best at until someone picks their own. */
+const naturalPeriod = (id: Texture) => (isWallPattern(id) ? WALL_PATTERNS[id].size : D0.shell.period);
+
+/** A lit swatch of the wall. Runs of equal shade merge, which keeps the SVG light. */
+function PatternPreview({ id }: { id: WallPattern }) {
+  const shades = useMemo(() => {
+    const W = 96, H = 48, levels = 12, { height, up } = WALL_PATTERNS[id];
+    // Icing covers the wall once; the others repeat over about two and a half tiles.
+    const across = id === "drip" ? 5 : 2.6, rows = id === "drip" ? 3 : (across * H) / W / up;
+    const at = (x: number, y: number) => height((x / W) * across + 8, ((H - y) / H) * rows, { around: 32, rows });
+    const paths: string[] = Array(levels).fill("");
+    for (let y = 0; y < H; y++) {
+      let from = 0, last = -1;
+      for (let x = 0; x <= W; x++) {
+        let k = -1;
+        if (x < W) {
+          const h = at(x + 0.5, y + 0.5), slope = h - at(x - 0.5, y - 0.5);
+          // Lit from the lower left. Shallow facets need the light as much as steep edges do.
+          const light = Math.max(-0.3, Math.min(0.3, slope * 8));
+          k = Math.round(Math.max(0, Math.min(1, 0.2 + 0.5 * h + light)) * (levels - 1));
+        }
+        if (k === last) continue;
+        if (last >= 0) paths[last] += `M${from} ${y}h${x - from}v1h${from - x}z`;
+        from = x; last = k;
+      }
+    }
+    return paths;
+  }, [id]);
+  return (
+    <svg viewBox="0 0 96 48" className="h-9 w-full overflow-hidden rounded-md" preserveAspectRatio="xMidYMid slice" shapeRendering="crispEdges">
+      {shades.map((p, k) => p && <path key={k} d={p} fill={`hsl(18 22% ${40 + (k / (shades.length - 1)) * 50}%)`} />)}
+    </svg>
+  );
+}
+
 function TexturePreview({ id, src }: { id: Texture; src?: string }) {
   const cells = useMemo(() => {
-    if (id === "custom") return [];
+    if (id === "custom" || isWallPattern(id)) return [];
     const out: { x: number; y: number; v: number }[] = [];
     for (let i = 0; i < 24; i++) for (let j = 0; j < 14; j++) out.push({ x: i, y: j, v: texture(id, i / 6, (13 - j) / 7, 0.5) });
     return out;
   }, [id]);
+  if (isWallPattern(id)) return <PatternPreview id={id} />;
   if (id === "custom") return (
     <div className="grid h-9 w-full place-items-center overflow-hidden rounded-md bg-sunk" style={src ? { backgroundImage: `url(${src})`, backgroundSize: "auto 100%", backgroundRepeat: "repeat-x", filter: "grayscale(1) contrast(1.2)" } : undefined}>
       {!src && <Plus className="size-4 text-muted" />}
@@ -294,6 +331,11 @@ export function ShellPanel({ d, set, art, model }: PanelProps) {
   const [busy, setBusy] = useState(false);
   const applyWord = async (word = cu.word, font = cu.font) => { setBusy(true); try { upC({ kind: "word", word, font, src: await wordTileSrc(word, font) }); } finally { setBusy(false); } };
   const pickCustom = () => { up({ texture: "custom", period: Math.max(s.period, 12), depth: Math.max(s.depth, 1) }); if (!cu.src) void applyWord(); };
+  // Hearts need more room than ribs. Follow each pattern's own size until the slider is moved.
+  const pick = (id: Texture) => up({
+    texture: id,
+    period: s.period === naturalPeriod(s.texture) ? naturalPeriod(id) : isWallPattern(id) ? Math.max(s.period, naturalPeriod(id)) : s.period,
+  });
   return (
     <>
       <Section title="Shell interior">
@@ -302,7 +344,7 @@ export function ShellPanel({ d, set, art, model }: PanelProps) {
       <Section title="Wall pattern" hint="Sculpted into the outside of the shell — pick one or make your own.">
         <div className="grid grid-cols-3 gap-2">
           {TEXTURES.map((t) => (
-            <Tile key={t.id} active={s.texture === t.id} onClick={() => (t.id === "custom" ? pickCustom() : up({ texture: t.id }))} label={t.label}>
+            <Tile key={t.id} active={s.texture === t.id} onClick={() => (t.id === "custom" ? pickCustom() : pick(t.id))} label={t.label}>
               <TexturePreview id={t.id} src={cu.src} />
             </Tile>
           ))}
@@ -377,7 +419,7 @@ export function ShellPanel({ d, set, art, model }: PanelProps) {
       {s.texture !== "smooth" && (
         <Section title="Pattern size">
           <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
-          <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={D0.shell.period} value={s.period} onChange={(v) => up({ period: v })} />
+          <Slider label={s.texture === "custom" ? "Tile width" : "Repeat every"} unit="mm" min={isWallPattern(s.texture) ? naturalPeriod(s.texture) / 2 : 1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={naturalPeriod(s.texture)} value={s.period} onChange={(v) => up({ period: v })} />
           {s.texture === "custom" && !cu.scatter && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
           <Slider label="Detail" min={1} max={5} step={1} def={D0.shell.detail} value={s.detail} onChange={(v) => up({ detail: v })} format={(v) => ["Light", "Normal", "Fine", "Finer", "Finest"][v - 1] ?? `${v}`}
             tip="How finely the wall is meshed. Higher keeps small patterns crisp instead of blocky, but makes a bigger file that takes longer to build." />
@@ -738,7 +780,7 @@ export function TolerancePanel({ d, set, model, art }: PanelProps) {
 
 /* ---------------- Project ---------------- */
 export function ProjectPanel({ d, model, onSave, onLoad, onStl, name, setName }: PanelProps & { onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
-  const cols = model ? [...new Set(model.parts.filter((p) => p.print).map((p) => p.color.toLowerCase()))] : [];
+  const { filaments: cols } = useContext(PaletteContext);
   return (
     <>
       <Section title="Project">

@@ -26,6 +26,11 @@ export function printGroups(parts: Part[]): Group[] {
   ].filter((g) => g.parts.length);
 }
 
+/** The UI and slicer must give the same number to each printed colour. */
+export function filamentColors(groups: Group[]) {
+  return [...new Set(groups.flatMap((g) => g.parts.map((p) => p.color.toLowerCase())))];
+}
+
 /** 180° about X: the top's flat picture face goes onto the bed, the wall and plug point up. */
 const FLIP = new THREE.Matrix4().makeRotationX(Math.PI);
 
@@ -72,7 +77,7 @@ const uuid = (n: number, k: number) => `${k.toString(16).padStart(8, "0")}-61cb-
  */
 export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string, twemoji = false): Promise<Blob> {
   const groups = printGroups(parts);
-  const cols = [...new Set(groups.flatMap((g) => g.parts.map((p) => p.color.toLowerCase())))];
+  const cols = filamentColors(groups);
   const zip = new JSZip();
   const NS = `xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06"`;
   const mats = `<basematerials id="1">${cols.map((c, i) => `<base name="Filament ${i + 1}" displaycolor="#${hex6(c)}FF"/>`).join("")}</basematerials>`;

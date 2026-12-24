@@ -6,12 +6,13 @@ import { useRef, useState } from "react";
 import { Box, Check, Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
 import type { Design } from "@/lib/types";
 import type { Model } from "@/lib/build";
-import { TRACE_PRESETS, type Artwork, type TracePreset, type Tracer } from "@/lib/types";
+import { TRACE_PRESETS, type Artwork, type TracePreset } from "@/lib/types";
 import { artworkFromFile, colorOf, makeTwemoji, makeArtwork, makeSvg, retrace, rgbHex, wordToPng } from "@/lib/vectorize";
 import { visibleLayers } from "@/lib/colors";
-import { STICKERS } from "@/lib/stickers";
+import type { Project } from "@/lib/starterKits";
+import StarterKit, { type Gallery } from "./StarterKit";
 import { loadFont } from "@/lib/fonts";
-import { Btn, ColorPick, Section, Segmented, Slider, Toggle, cx, Note } from "./ui";
+import { Btn, ColorPick, Section, Slider, Toggle, cx, Note } from "./ui";
 import FontPicker from "./FontPicker";
 
 const EmojiPicker = dynamic(() => import("./EmojiPicker"), {
@@ -27,11 +28,10 @@ const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
 ];
 
 interface Props {
-  starter: Starter | null;
+  model: Model | null;
+  project: Project;
+  onProject: (project: Project) => void;
   onStarter: (id: Starter) => void;
-  tracer: Tracer;
-  setTracer: (tracer: Tracer) => void;
-  art: Artwork | null;
   setArt: (a: Artwork | null) => void;
   /** a brand-new picture */
   onNewArt: (a: Artwork) => void;
@@ -39,17 +39,17 @@ interface Props {
   children?: React.ReactNode;
 }
 
-export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt, tracer, setTracer, children }: Props) {
+export default function ArtworkPanel({ model, project, onProject, onStarter, setArt, onNewArt, children }: Props) {
+  const { design: { starter }, art } = project;
   const [src, setSrc] = useState<Src>(starter ? "sticker" : "photo");
   const [editing, setEditing] = useState(!!starter);
   const scrollPane = useRef<HTMLFieldSetElement>(null);
-  const [gallery, setGallery] = useState<"models" | "stickers">("models");
+  const [gallery, setGallery] = useState<Gallery>("models");
   const [busy, setBusy] = useState<{ stage: string; pct: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [word, setWord] = useState({ text: "Yay!", font: "Lilita One", color: "#ff5a3c", outline: "#ffffff" });
   const [nColors, setNColors] = useState<number | null>(null);
   const file = useRef<HTMLInputElement>(null);
-  const alternate = useRef<Artwork | null>(null);
   const [drag, setDrag] = useState(false);
 
   const progress = (stage: string, pct: number) => setBusy({ stage, pct });
@@ -59,33 +59,14 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
     try {
       const a = await f();
       setNColors(null);
-      if (fresh) {
-        alternate.current = null;
-        onNewArt(a);
-      } else setArt(a);
+      if (fresh) onNewArt(a);
+      else setArt(a);
     } catch (e) { setErr(String((e as Error).message ?? e)); }
     setBusy(null);
   };
-  const fromFile = (f: File) => run(() => artworkFromFile(f, progress, tracer));
+  const fromFile = (f: File) => run(() => artworkFromFile(f, progress));
   const re = (change: Parameters<typeof retrace>[1]) => art && run(() => retrace(art, change, progress), false);
   const kept = art ? visibleLayers(art).map((l) => l.idx) : [];
-  const active = art?.engine ?? (art ? "custom" : tracer);
-  const chooseTracer = (engine: Tracer) => {
-    setTracer(engine);
-    if (!art || active === engine || active === "svg") return;
-    run(async () => {
-      const cached = alternate.current;
-      const match = cached && cached.src === art.src && (cached.engine ?? "custom") === engine &&
-        cached.preset === art.preset && cached.colors === art.colors && cached.smoothing === art.smoothing;
-      const result = match ? cached : await retrace(art, { engine }, progress);
-      alternate.current = art;
-      return result;
-    }, false);
-  };
-  const switcher = active !== "svg" && (
-    <Segmented<Tracer> value={active} onChange={chooseTracer}
-      options={[{ id: "custom", label: "Custom" }, { id: "vtracer", label: "VTracer" }]} />
-  );
 
   return (
     <div className="flex h-full flex-col">
@@ -140,7 +121,7 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
               </div>
               <Btn variant="primary" className="w-full" onClick={() => run(async () => {
                 await loadFont(word.font); await document.fonts.ready;
-                return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress, tracer);
+                return makeArtwork(await wordToPng(word.text, word.font, word.color, word.outline), "word art", "wordart", "logo", 4, progress);
               })}>Use as artwork</Btn>
             </div>
           )}
@@ -154,15 +135,19 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
           )}
           {src === "sticker" && (
             <div className="space-y-3">
-              <Segmented value={gallery} onChange={setGallery} options={[
-                { id: "models", label: "3D clickers", icon: <Box className="size-4" /> },
-                { id: "stickers", label: "Stickers", icon: <Sticker className="size-4" /> },
-              ]} />
-              {gallery === "models" && editing && starter ? (
+              <StarterKit model={model} gallery={gallery} setGallery={setGallery} project={project}
+                onSticker={s => run(() => makeSvg(s.svg, s.name, "sticker", progress))}
+                onProject={item => {
+                  setNColors(null);
+                  setErr(null);
+                  onProject(item);
+                  scrollPane.current?.scrollTo(0, 0);
+                }} />
+              {gallery === "models" && (editing && starter ? (
                 <Btn variant="outline" className="w-full" onClick={() => setEditing(false)}>
                   <Box className="size-4" /> Browse all 3D clickers
                 </Btn>
-              ) : gallery === "models" ? (
+              ) : (
                 <>
                   <p className="text-xs text-ink-2">Choose a complete clicker to replace this design. You can undo the change.</p>
                   {["Ice cream clickers", "Collectible characters", "More 3D clickers"].map((heading, group) => (
@@ -192,17 +177,7 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
                     </section>
                   ))}
                 </>
-              ) : (
-                <div className="grid grid-cols-3 gap-2">
-                  {STICKERS.map((s) => (
-                    <button key={s.id} type="button" onClick={() => run(() => makeSvg(s.svg, s.label, "sticker", progress))}
-                      className="rounded-2xl bg-sunk p-2 text-[11px] font-semibold text-ink-2 transition hover:-translate-y-0.5 hover:bg-line">
-                      <span className="mb-1 block h-14" dangerouslySetInnerHTML={{ __html: s.svg.replace("<svg ", '<svg width="100%" height="100%" ') }} />
-                      {s.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+              ))}
             </div>
           )}
 
@@ -216,18 +191,16 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
         </div>
         {children}
 
-        {!art && src === "photo" && <Section title="Image tracer">{switcher}</Section>}
         {art && (
           <>
-            {active === "svg" ? (
+            {art.engine === "svg" ? (
               <Section title="Original SVG" hint="Using the original paths and fills.">
                 <div className="flex flex-wrap gap-1">
                   {kept.map(i => <span key={i} title={colorOf(art, i)} className="size-5 rounded-full border border-black/10" style={{ background: colorOf(art, i) }} />)}
                 </div>
               </Section>
             ) : (
-              <Section title="Image tracer" hint="Switch tracers to compare the same picture.">
-                {switcher}
+              <Section title="Tracing">
                 {art.svgFallback && <Note tone="warn">This SVG uses effects or detail that need raster tracing.</Note>}
                 <div className="flex flex-wrap gap-1.5">
                   {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
@@ -246,8 +219,9 @@ export default function ArtworkPanel({ starter, onStarter, art, setArt, onNewArt
                     <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
                   </div>
                 )}
-                {(active === "custom" || TRACE_PRESETS[art.preset].o.mode === "curves") &&
-                  <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />}
+                <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
+                <Toggle label="Remove shadows" checked={!!art.removeShadows} onChange={(v) => re({ removeShadows: v })}
+                  tip="Evens out drop shadows and shading before tracing, so they don't become extra colours. Outlines and dark areas stay. Turning it on or off traces the picture again, which clears your colour and piece edits." />
               </Section>
             )}
             <div className="px-4 pb-4">

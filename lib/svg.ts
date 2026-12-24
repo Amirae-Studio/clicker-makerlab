@@ -83,24 +83,22 @@ function perimeter(paths: Paths, w: number, h: number) {
 
 /** Parse flat SVG artwork without rendering pixels. Null requests the raster
  * fallback for effects which cannot be represented as solid filament fills. */
-export function readSvg(text: string, cutout = false) {
+export function readSvg(text: string) {
   if (/<!ENTITY/i.test(text)) throw new Error("SVG entities are unsupported.");
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   const root = doc.documentElement;
   if (root.localName !== "svg" || doc.querySelector("parsererror")) throw new Error("Couldn’t read this SVG.");
-  if (!cutout) {
-    if (doc.querySelector("image, text, use, mask, filter, pattern, linearGradient, radialGradient, foreignObject, style, svg svg, [stroke-dasharray]") ||
-        doc.querySelectorAll("*").length > 2000 || !prepareClips(doc)) return null;
-    for (const node of doc.querySelectorAll('[display="none"], script, metadata, title, desc, clipPath')) node.remove();
-    for (const node of doc.querySelectorAll<SVGElement>("[style]")) {
-      if (node.style?.display === "none") node.remove();
-    }
-    text = new XMLSerializer().serializeToString(root);
+  if (doc.querySelector("image, text, use, mask, filter, pattern, linearGradient, radialGradient, foreignObject, style, svg svg, [stroke-dasharray]") ||
+      doc.querySelectorAll("*").length > 2000 || !prepareClips(doc)) return null;
+  for (const node of doc.querySelectorAll('[display="none"], script, metadata, title, desc, clipPath')) node.remove();
+  for (const node of doc.querySelectorAll<SVGElement>("[style]")) {
+    if (node.style?.display === "none") node.remove();
   }
+  text = new XMLSerializer().serializeToString(root);
   const box = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
   const [x, y, w, h] = box ?? [0, 0, parseFloat(root.getAttribute("width") ?? ""), parseFloat(root.getAttribute("height") ?? "")];
   const viewport = w > 0 && h > 0 && Number.isFinite(w + h);
-  const scale = viewport && !cutout ? 1000 / Math.max(w, h) : 1;
+  const scale = viewport ? 1000 / Math.max(w, h) : 1;
   const width = w * scale, height = h * scale;
   const frame: Paths = [[{ X: 0, Y: 0 }, { X: Math.round(width * SC), Y: 0 },
     { X: Math.round(width * SC), Y: Math.round(height * SC) }, { X: 0, Y: Math.round(height * SC) }]];
@@ -109,7 +107,7 @@ export function readSvg(text: string, cutout = false) {
   let budget = 500000;
   function flatten(path: ShapePath) {
     return path.subPaths.map((part) => {
-      const points = part.getPoints(part.curves.length === 1 && part.curves[0].type === "EllipseCurve" ? 80 : cutout ? 8 : 16);
+      const points = part.getPoints(part.curves.length === 1 && part.curves[0].type === "EllipseCurve" ? 80 : 16);
       budget -= points.length;
       if (budget < 0) throw new Error("Too much detail. Try a simpler SVG or fewer colours.");
       return points.map(p => {
@@ -130,7 +128,6 @@ export function readSvg(text: string, cutout = false) {
       continue;
     }
     const draw = (color: string, shape: Paths, opacity: number) => {
-      if (cutout) return append(fills, color, shape); // VTracer already resolved all overlaps
       for (let el: Element | null = node; el; el = el.parentElement) {
         const id = el.getAttribute("data-clip-target");
         if (id) shape = intersect(shape, clips.get(id) ?? []);
@@ -145,9 +142,7 @@ export function readSvg(text: string, cutout = false) {
     if (fills.size > 64) return null;
   }
   const regions = [...fills].map(([color, raw]) => {
-    // The Photo preset can fit splines beyond the canvas, including on
-    // background edges. Crop them before measuring border coverage.
-    const p = cutout && viewport ? intersect(raw, frame) : union(raw);
+    const p = union(raw);
     return { color, p, count: area(p), edge: perimeter(p, width, height) };
   }).filter(r => r.count > 0).sort((a, b) => b.count - a.count);
   const b = bounds(regions.flatMap(r => r.p));
