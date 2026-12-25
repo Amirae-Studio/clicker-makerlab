@@ -132,7 +132,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
 
         {/* shell footprint + charm */}
         <g filter="url(#soft)">
-          {model.charm.length > 0 && <path d={D(model.charm)} fill={design.colors.charm} stroke="#0002" strokeWidth={unit} fillRule="evenodd" />}
+          {model.charm.length > 0 && <path d={D(model.charm)} fill={model.parts.find(p => p.key === "charm")?.color ?? design.colors.charm} stroke="#0002" strokeWidth={unit} fillRule="evenodd" />}
           <path d={D(model.outline)} fill={shellColor} stroke="#0002" strokeWidth={unit} />
           <path d={D(model.lidOutline)} fill={lidColor} stroke="#0003" strokeWidth={unit} fillRule="evenodd" />
           {details?.map(p => <path key={p.key} d={p.path} fill={p.color} stroke="#0002" strokeWidth={unit * .6} />)}

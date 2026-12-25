@@ -19,7 +19,7 @@ export function previewScene(model: Model, design: Design) {
     const glow = design.starter === "ghost" && design.sculpt.glow &&
       ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(part.key);
     const material = new THREE.MeshStandardMaterial({
-      color: part.color, side: THREE.DoubleSide, roughness: part.key === "sculpt-face" ? .27 : .5,
+      color: part.look ?? part.color, side: THREE.DoubleSide, roughness: part.key === "sculpt-face" ? .27 : .5,
       emissive: "#66ffad", emissiveIntensity: glow ? .72 : 0,
     });
     materials.push(material);

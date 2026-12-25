@@ -2,6 +2,7 @@
 import JSZip from "jszip";
 import * as THREE from "three";
 import type { Part } from "./build";
+import { FIRST_LAYER } from "./filaments";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 const hex6 = (c: string) => c.replace("#", "").slice(0, 6).padEnd(6, "0").toUpperCase();
@@ -73,9 +74,9 @@ const uuid = (n: number, k: number) => `${k.toString(16).padStart(8, "0")}-61cb-
 /**
  * Multi-colour 3MF in Bambu Studio's own project layout (meshes in 3D/Objects, parts with
  * their filament in model_settings.config), so every coloured part opens on its own filament
- * in Bambu Studio / OrcaSlicer. Plain 3MF viewers get the colours from the base materials.
+ * in Bambu Studio / OrcaSlicer. Shades made of thin layers only come out right at the `layer` height they were made for. Plain 3MF viewers get the colours from the base materials.
  */
-export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string, twemoji = false): Promise<Blob> {
+export async function export3mf(parts: Part[], bedW: number, bedD: number, title: string, twemoji = false, layer?: number): Promise<Blob> {
   const groups = printGroups(parts);
   const cols = filamentColors(groups);
   const zip = new JSZip();
@@ -120,6 +121,7 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
     filament_vendor: fill("Generic"), filament_settings_id: fill("Generic PLA"), filament_map: cols.map(() => "1"),
     nozzle_temperature: fill("220"), nozzle_temperature_initial_layer: fill("220"),
     flush_volumes_matrix: Array(n * n).fill("0").map((_, i) => (i % (n + 1) === 0 ? "0" : "280")), flush_multiplier: ["1"],
+    ...(layer && { layer_height: String(layer), initial_layer_print_height: String(FIRST_LAYER) }),
     from: "project", name: "project_settings", version: BBS,
   };
   const plate = `<plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value=""/><metadata key="locked" value="false"/>${inst.join("")}</plate>`;

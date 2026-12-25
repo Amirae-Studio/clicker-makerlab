@@ -6,12 +6,13 @@ import type { BuildReply, BuildRequest, FitReply, FitRequest } from "@/lib/build
 import type { FitResult } from "@/lib/fitCheck";
 import type { Artwork, Design } from "@/lib/types";
 import type { Paths } from "@/lib/geom";
+import type { Paint } from "@/lib/filaments";
 
 /** Builds the model in a worker; returns the newest finished model and whether a build is running. */
-export function useModel(design: Design, art: Artwork | null, locked: Paths | null, onMissingFont: (f: string) => void) {
+export function useModel(design: Design, art: Artwork | null, locked: Paths | null, onMissingFont: (f: string) => void, paint: Paint | null = null) {
   const [model, setModel] = useState<Model | null>(null);
   const [error, setError] = useState<string | null>(null);
-  type Inputs = { design: Design; art: Artwork | null; locked: Paths | null };
+  type Inputs = { design: Design; art: Artwork | null; locked: Paths | null; paint: Paint | null };
   const [builtFor, setBuiltFor] = useState<Inputs | null>(null);
   const sent = useRef(new Map<number, Inputs>());
   const worker = useRef<Worker | null>(null);
@@ -51,7 +52,7 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
         const geo = new THREE.BufferGeometry();
         geo.setAttribute("position", new THREE.BufferAttribute(p.pos, 3));
         if (p.nrm) geo.setAttribute("normal", new THREE.BufferAttribute(p.nrm, 3)); else geo.computeVertexNormals();
-        return { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, upright: p.upright, geo };
+        return { key: p.key, name: p.name, color: p.color, stage: p.stage, print: p.print, upright: p.upright, look: p.look, geo };
       });
       const m: Model = { ...r.model, parts };
       const prev = old.current;
@@ -68,11 +69,11 @@ export function useModel(design: Design, art: Artwork | null, locked: Paths | nu
     pending.current?.reject(new Error("The design changed. Please try exporting again."));
     pending.current = null;
     sent.current.clear();
-    sent.current.set(id, { design, art, locked });
-    worker.current?.postMessage({ id, design, art, locked } satisfies BuildRequest);
-  }, [design, art, locked]);
+    sent.current.set(id, { design, art, locked, paint });
+    worker.current?.postMessage({ id, design, art, locked, paint } satisfies BuildRequest);
+  }, [design, art, locked, paint]);
 
-  const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked;
+  const building = !builtFor || builtFor.design !== design || builtFor.art !== art || builtFor.locked !== locked || builtFor.paint !== paint;
   const checkExport = (optimize: boolean) => new Promise<FitResult>((resolve, reject) => {
     if (building || !model || !worker.current || pending.current) throw new Error("Wait for the current design to finish building.");
     worker.current.postMessage({ kind: "fit", id: seq.current, optimize } satisfies FitRequest);

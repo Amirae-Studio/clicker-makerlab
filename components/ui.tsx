@@ -182,7 +182,7 @@ function swatchInk(hex: string) {
 
 /** Shared by every dropdown and the inline piece editor. */
 export function ColorOptions({ value, onChange, mixed, commitOnRelease }: ColorProps & { mixed?: boolean; commitOnRelease?: boolean }) {
-  const { filaments, more } = useContext(PaletteContext);
+  const { filaments, more, names } = useContext(PaletteContext);
   const native = useRef<HTMLInputElement>(null);
   // Native colour pickers can send many intermediate values while dragging.
   // Wait for the final choice before replacing or merging an entire filament.
@@ -195,27 +195,27 @@ export function ColorOptions({ value, onChange, mixed, commitOnRelease }: ColorP
   }, [commitOnRelease, onChange]);
   const swatch = (color: string, number?: number) => {
     const selected = !mixed && value.toLowerCase() === color;
-    const title = number ? `Filament ${number} · ${color}` : color;
+    const title = number ? `${names ? names[number - 1] || "My filament" : `Filament ${number}`} · ${color}` : color;
     return (
       <button key={color} type="button" title={title} aria-label={title} aria-pressed={selected}
         onClick={() => onChange(color)} style={{ backgroundColor: color, color: swatchInk(color) }}
         className={cx("grid aspect-square place-items-center rounded-lg border border-black/10 text-xs font-bold transition hover:scale-105 dark:border-white/15",
           selected && "ring-2 ring-accent ring-offset-1 ring-offset-panel")}>
-        {number ?? (selected && <Check className="size-3.5" />)}
+        {(!names && number) || (selected && <Check className="size-3.5" />)}
       </button>
     );
   };
   return (
     <div className="space-y-3">
       {filaments.length > 0 && (
-        <div role="group" aria-label="Filaments in use">
-          <div className="mb-2 text-xs font-semibold text-ink-2">Filaments in use</div>
+        <div role="group" aria-label={names ? "My filaments" : "Filaments in use"}>
+          <div className="mb-2 text-xs font-semibold text-ink-2">{names ? "My filaments" : "Filaments in use"}</div>
           <div className="grid grid-cols-7 gap-1.5">{filaments.map((c, i) => swatch(c, i + 1))}</div>
         </div>
       )}
       {more.length > 0 && (
-        <div role="group" aria-label="More colours">
-          <div className="mb-2 text-xs font-semibold text-ink-2">More colours</div>
+        <div role="group" aria-label={names ? "Shades from my filaments" : "More colours"}>
+          <div className="mb-2 text-xs font-semibold text-ink-2">{names ? "Shades from my filaments" : "More colours"}</div>
           <div className="grid grid-cols-7 gap-1.5">{more.map(c => swatch(c))}</div>
         </div>
       )}
@@ -236,6 +236,7 @@ export function ColorOptions({ value, onChange, mixed, commitOnRelease }: ColorP
             if (/^[0-9a-f]{6}$/i.test(hex)) onChange("#" + hex.toLowerCase());
           }} />
       </div>
+      {names && <p className="text-[11px] text-muted">Any other colour prints as the closest one you have.</p>}
     </div>
   );
 }
