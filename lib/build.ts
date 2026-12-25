@@ -21,9 +21,12 @@ import { edgeCap, POST_INSET, PAD_HEIGHT, PAD_RADIUS } from "./edgeCap";
 import { recessedLid } from "./recessedLid";
 import type { MechModels } from "./models";
 import type { Artwork, Design, PieceEdit, TextItem } from "./types";
+import { FIRST_LAYER, LayerGrid, match, mergeRecipes, plainOptions, recipe, slabOptions, stackOptions, type Option, type Paint, type Recipe } from "./filaments";
 
 export type Stage = "shell" | "lid" | "cap" | "switch" | "support";
 export interface Part { key: string; name: string; geo: THREE.BufferGeometry; color: string; stage: Stage; print: boolean; upright?: boolean;
+  /** how it looks when that differs from its filament, because another one shines through */
+  look?: string;
   /** picture pieces joined into this part (same colour, touching), so a click can still pick the one under the pointer */
   members?: { idx: number; piece?: number; paths: Paths }[] }
 export interface Region {
@@ -55,6 +58,8 @@ export interface Model {
   magnet: Paths;
   /** picture → mm mapping (see artToMm), null without a flat picture */
   artMap: number[] | null;
+  /** how each colour is printed when only the user's filaments are used */
+  recipes: Recipe[];
 }
 
 // Mechanism heights (mm, from the supplied models and an MX-style switch)
@@ -241,6 +246,21 @@ export interface BuildInput {
   models: MechModels | null;
   lockedOutline: Paths | null;
   tile: TileSampler | null;
+  /** print with these filaments only */
+  paint?: Paint | null;
+}
+
+/** A closed hollow inside a solid: the same surface, facing the other way. */
+function hollow(g: THREE.BufferGeometry) {
+  const c = g.index ? g.toNonIndexed() : g.clone();
+  for (const a of [c.attributes.position, c.attributes.normal]) if (a) for (let i = 0; i < a.count; i += 3) {
+    const [x, y, z] = [a.getX(i), a.getY(i), a.getZ(i)];
+    a.setXYZ(i, a.getX(i + 1), a.getY(i + 1), a.getZ(i + 1));
+    a.setXYZ(i + 1, x, y, z);
+  }
+  const n = c.attributes.normal;
+  if (n) for (let i = 0; i < n.count; i++) n.setXYZ(i, -n.getX(i), -n.getY(i), -n.getZ(i));
+  return c;
 }
 
 const scaleAbout = (a: Paths, k: number, cx: number, cy: number) => transform(a, (x, y) => [cx + (x - cx) * k, cy + (y - cy) * k]);
@@ -251,6 +271,10 @@ export function buildModel(inp: BuildInput): Model {
   const warnings: string[] = [];
   const notes: string[] = [];
   const parts: Part[] = [];
+  const paint = inp.paint?.spools.length ? inp.paint : null;
+  // sculpted tops have no flat face to lay colours on: those use whole filaments
+  const layering = !!paint?.shades && !d.starter;
+  const recipes: Recipe[] = [];
 
   /* ---------- removed pieces take their area out of the clicker's shape too ---------- */
   if (artGeo && art?.pieces?.some((e) => e.hide)) {
@@ -454,7 +478,9 @@ export function buildModel(inp: BuildInput): Model {
   const riser = recessed ? 0 : d.shell.extra;
   // The reference picture cap extends below the end of its stem.
   const lidZ = capZ + capH + riser - (picture ? POST_INSET : 0);
-  const lidT = picture ? Math.max(6.8, d.relief.edgeLid) + d.shell.extra
+  const pictureT = Math.max(6.8, d.relief.edgeLid) + d.shell.extra;
+  // printed as it stands, a layered top has to end on a whole layer
+  const lidT = picture ? (layering ? new LayerGrid(paint!.layer, 0, 1).whole(pictureT) : pictureT)
     : sculptedPocket ? Math.max(5.6, d.relief.lid) + d.shell.extra : d.relief.lid;
   if (sculptedPocket && capZ - d.fit.travel + 4.35 < housingTop + .04)
     warnings.push("The recessed top may hit the switch housing on a full press. Raise the keycap seat or reduce press travel.");
@@ -549,12 +575,52 @@ export function buildModel(inp: BuildInput): Model {
   }
 
   /* ---------- lid ---------- */
-  const lidColor = baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.starter === "egg" || d.starter === "mushroom" ? d.colors.shell : d.starter === "macaron" ? d.colors.cream : d.colors.lid;
+  const lidWant = baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.starter === "egg" || d.starter === "mushroom" ? d.colors.shell : d.starter === "macaron" ? d.colors.cream : d.colors.lid;
   const inlayD = Math.min(0.8, lidT - 0.8);
   const lidFoot = squareAt(mech, recessed ? 16.48 : dome ? 18 : 6, recessed ? 1.4 : 2, mechA);
   const fitsLid = area(subtract(lidFoot, lidOutline)) <= (recessed ? .001 : .4);
   if (sculptedPocket && !fitsLid) throw new Error("The stem pocket extends outside the top. Centre the switch or enable Auto-grow in Fit.");
   if (sculptedPocket && !models) throw new Error("Could not load the recessed stem. Reload the page to retry.");
+
+  /* ---------- filaments of the button top: its own, and what is buried under its face ---------- */
+  const flush = d.relief.style === "inlay";
+  if (flush && regions.length) {
+    // Slicers give the overlap to the colours listed first in printGroups.
+    regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + 0.02 + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
+  }
+  // an unraised main colour is already there: it is the top
+  const raised = joinSameColour(regions.filter((x) => !x.base || raiseBase), artClip, art);
+  const textH = (t: { id: string }) => d.texts.find((x) => x.id === t.id)!.height;
+  const haloH = (h: number) => Math.max(0.4, h * 0.55);
+  const tallest = Math.max(0, ...raised.map(({ host }) => host.z + host.h - artTop), ...lidTexts.map((t) => Math.max(textH(t), t.halo.length ? haloH(textH(t)) : 0)));
+  const flat = new LayerGrid(paint?.layer ?? FIRST_LAYER, 0, 1);
+  // Picture caps print as they stand; the other tops print face down, resting on their highest colour.
+  const grid = layering ? (picture ? new LayerGrid(paint!.layer, lidZ, 1) : new LayerGrid(paint!.layer, artTop + (tallest > 0.03 ? flat.whole(tallest) : 0), -1)) : null;
+  /** where a raised colour ends: on a layer line, at least one layer up */
+  const level = (z: number) => {
+    if (!grid || z < artTop + 0.03) return z;
+    // face down, the highest colour is what rests on the bed
+    if (grid.dir < 0 && z > artTop + tallest - 1e-6) return grid.origin;
+    const top = grid.snap(z);
+    return top > artTop + 0.01 ? top : artTop + paint!.layer;
+  };
+  let lidPick: Option | null = null, slab: Paths = [];
+  if (paint && !d.starter) {
+    let options = plainOptions(paint);
+    if (grid) {
+      // The slab stays clear of the rounded edge and leaves one line of the top's own filament around it.
+      const rim = Math.max(0.45, round > 0.05 ? round - Math.sqrt(Math.max(0, 0.08 * round - 0.0016)) : 0);
+      const covered = union([...raised.flatMap((r) => r.paths), ...textFoot]);
+      slab = offset(offset(subtract(offset(lidOutline, -rim), covered), -0.25), 0.25);
+      slab = intersect(slab, offset(lidOutline, -rim));
+      // solid plastic above the switch pocket, less a skin to close it
+      const room = lidT - (picture ? 4.776 : 0) - 0.5;
+      if (area(slab) > 6) options = slabOptions(paint, room, grid.depths(artTop, room));
+    }
+    lidPick = match([{ want: lidWant, options }])[0];
+    recipes.push(recipe(lidWant, lidPick, "Button top"));
+  }
+  const lidColor = lidPick?.topHex ?? lidWant;
   const post = (g: THREE.BufferGeometry) => optimized ? relievePost(g, d.fit.capScale) : g;
   // For an undersized picture, show the blank cap with a placement
   // warning. The export check blocks it until the pocket can be cut.
@@ -564,13 +630,19 @@ export function buildModel(inp: BuildInput): Model {
       ? recessedLid(lidOutline, lidZ, lidT, post(models.recess), mech, mechA, d.fit.capScale)
       : extrude(lidOutline, lidT, lidZ, round);
   if (plate) parts.push({ key: "lid", name: "Button top", geo: plate, color: lidColor, stage: "lid", print: true, upright: picture });
+  if (plate && lidPick?.under) {
+    const core = extrude(slab, lidPick.u, artTop - lidPick.t - lidPick.u);
+    const face = extrude(slab, 0.03, artTop);
+    if (core && face) {
+      parts[parts.length - 1].geo = mergeSimple([plate, hollow(core)]);
+      parts.push({ key: "lid-under", name: "Button top (under layer)", geo: core, color: lidPick.underHex, stage: "lid", print: true });
+      // shows the mixed colour on screen; the slab itself is hidden inside
+      parts.push({ key: "lid-look", name: "Button top", geo: face, color: lidPick.look, stage: "lid", print: false });
+    }
+  }
   if (picture && fitsLid && d.relief.stemPad) {
     const pad = extrude(circle(...mech, PAD_RADIUS, 96), PAD_HEIGHT, lidZ)!;
     parts.push({ key: "stem-pad", name: "Remove before assembly", geo: pad, color: lidColor, stage: "support", print: true });
-  }
-  if (d.relief.style === "inlay" && regions.length) {
-    // Slicers give the overlap to the colours listed first in printGroups.
-    regions.forEach((r) => { r.z = lidZ + lidT - inlayD; r.h = inlayD + 0.02 + (art?.lift[r.idx] ?? 0) + (r.piece !== undefined ? art?.pieces?.[r.piece]?.lift ?? 0 : 0); });
   }
   // A sculpted lid already runs inside the bore. Its guide needs only
   // the requested extension, with room above the floor at full travel.
@@ -586,26 +658,47 @@ export function buildModel(inp: BuildInput): Model {
   const frame = { R: ob.w / 2, H: shellH, deck: floorZ, waist: Math.max(socketReach + 1.1, .39 * ob.w), base: floor - 1, bore: boreRadius };
   if (isIceCream(d.starter)) parts.push(...sculptIceCream({ id: d.starter, lid: lidOutline, top: artTop, frame, travel: d.fit.travel, files: models?.iceCream }, d));
   else if (d.starter) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
-  const flush = d.relief.style === "inlay";
-  // an unraised main colour is already there: it is the top
-  for (const { host: r, paths, members } of joinSameColour(regions.filter((x) => !x.base || raiseBase), artClip, art)) {
+
+  /* ---------- raised colours and lettering, each on its own or thinly over another filament ---------- */
+  interface Raised { key: string; name: string; want: string; paths: Paths; z: number; top: number; bev: number; members?: Part["members"]; show: (look: string) => void }
+  const stacks: Raised[] = raised.map(({ host: r, paths, members }) => {
+    const top = level(r.z + r.h), h = top - r.z;
     // every raised colour gets a soft rounded top edge (flush colours stay flat, level with the top)
-    const extra = r.h - (flush ? inlayD + 0.02 : 0);
-    const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, r.h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, r.h * 0.45);
-    const g = extrudeArtwork(paths, r.h, r.z, bev);
-    if (g) parts.push({ key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`, geo: g, color: r.color, stage: "lid", print: true,
-      ...(members.length > 1 && { members: members.map((m) => ({ idx: m.idx, piece: m.piece, paths: m.paths })) }) });
-  }
+    const extra = h - (flush ? inlayD + 0.02 : 0);
+    const bev = flush ? (extra > 0.15 ? Math.min(0.5, extra * 0.45) : 0) : d.relief.style === "pop" ? Math.min(0.6, h * 0.45) : Math.min(0.2 + d.relief.bevel * 0.15, h * 0.45);
+    return { key: r.piece !== undefined ? `art-${r.idx}-p${r.piece}` : `art-${r.idx}`, name: r.piece !== undefined ? `Colour ${r.idx + 1} piece` : `Colour ${r.idx + 1}`,
+      want: r.color, paths, z: r.z, top, bev, show: (look) => members.forEach((m) => { m.color = look; }),
+      ...(members.length > 1 && { members: members.map((m) => ({ idx: m.idx, piece: m.piece, paths: m.paths })) }) };
+  });
   for (const t of lidTexts) {
     const tt = d.texts.find((x) => x.id === t.id)!;
-    const clip = (p: Paths) => intersect(p, lidOutline);
-    const g = extrude(clip(t.paths), tt.height, artTop, 0);
-    if (g) parts.push({ key: `txt-${t.id}`, name: `Text “${tt.text.slice(0, 12)}”`, geo: g, color: t.color, stage: "lid", print: true });
-    if (t.halo.length) {
-      const hg = extrude(clip(t.halo), Math.max(0.4, tt.height * 0.55), artTop, 0);
-      if (hg) parts.push({ key: `halo-${t.id}`, name: "Text outline", geo: hg, color: t.haloColor, stage: "lid", print: true });
-    }
+    const add = (key: string, name: string, want: string, p: Paths, h: number, show: (look: string) => void) =>
+      stacks.push({ key: `${key}-${t.id}`, name, want, paths: intersect(p, lidOutline), z: artTop, top: level(artTop + h), bev: 0, show });
+    add("txt", `Text “${tt.text.slice(0, 12)}”`, t.color, t.paths, tt.height, (look) => { t.color = look; });
+    if (t.halo.length) add("halo", "Text outline", t.haloColor, t.halo, haloH(tt.height), (look) => { t.haloColor = look; });
   }
+  const picks = paint && !d.starter ? match(stacks.map((s) => {
+    if (!grid) return { want: s.want, options: plainOptions(paint) };
+    const h = s.top - s.z, line = s.top < artTop + 0.03 ? artTop : s.top;
+    return { want: s.want, options: stackOptions(paint, h, lidColor, grid.depths(line, h)) };
+  }), [{ want: lidWant, look: lidPick!.look }]) : null;
+  stacks.forEach((s, i) => {
+    const pick = picks?.[i], h = s.top - s.z, t = pick?.under ? pick.t : h;
+    const common = { stage: "lid" as const, print: true, ...(s.members && { members: s.members }) };
+    // the upper filament carries the whole rounding, so the lower one never shows along the edge
+    const g = extrudeArtwork(s.paths, t, s.top - t, pick?.under ? Math.min(s.bev, t / 2) : s.bev);
+    if (!g) return;
+    parts.push({ key: s.key, name: s.name, geo: g, color: pick?.topHex ?? s.want, ...(pick && pick.look !== pick.topHex && { look: pick.look }), ...common });
+    if (!pick) return;
+    if (pick.under) {
+      const core = extrude(s.paths, h - t, s.z);
+      if (core) parts.push({ key: `${s.key}-under`, name: `${s.name} (under layer)`, geo: core, color: pick.underHex, ...common });
+    }
+    s.show(pick.look);
+    recipes.push(recipe(s.want, pick, s.name));
+  });
+  // colours that are the top itself, not raised pieces of their own
+  if (lidPick) for (const r of regions) if (r.base && !raiseBase) r.color = lidPick.look;
   if (d.shell.skirt) {
     const inner = offset(outline, d.fit.skirtGap + texDepth);
     const skirt = subtract(lidOutline, inner);
@@ -768,10 +861,24 @@ export function buildModel(inp: BuildInput): Model {
     } else warnings.push("The keychain loop cannot attach here. Move it along the wall or reduce the ring size.");
   }
 
+  /* ---------- everything else is one filament right through ---------- */
+  if (paint) {
+    const done = new Set(recipes.length ? parts.filter((p) => p.stage === "support" || (p.stage === "lid" && !d.starter)) : []);
+    const rest = parts.filter((p) => p.print && !done.has(p));
+    const wants = [...new Set(rest.map((p) => p.color.toLowerCase()))];
+    const found = match(wants.map((want) => ({ want, options: plainOptions(paint) })), lidPick ? [{ want: lidWant, look: lidPick.look }] : []);
+    for (const p of rest) {
+      const want = p.color.toLowerCase(), o = found[wants.indexOf(want)];
+      p.color = o.topHex;
+      recipes.push(recipe(want, o, p.name));
+    }
+  }
+
   const all = union(outline, union(lidOutline, charm));
   const ab = bounds(all) ?? ob;
   const box = new THREE.Box3();
   for (const p of parts) {
+    if (!p.print) continue;
     p.geo.computeBoundingBox();
     box.union(p.geo.boundingBox!);
   }
@@ -781,7 +888,7 @@ export function buildModel(inp: BuildInput): Model {
     ab.h = Math.max(ab.h, box.max.y - box.min.y);
   }
   return {
-    parts, outline, lidOutline, cavity, lidColor, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, magnet, artMap: artGeo?.map ?? null,
+    parts, outline, lidOutline, cavity, recipes: mergeRecipes(recipes), lidColor: lidPick?.look ?? (paint ? parts.find((p) => p.key === "lid")?.color : undefined) ?? lidWant, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, magnet, artMap: artGeo?.map ?? null,
     dims: { dome, plateZ, floorZ, guideH: d.fit.guide ? guideH : 0, travel: d.fit.travel, shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
   };
 }

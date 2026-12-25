@@ -3,7 +3,7 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Shapes, Type, Layers, Palette, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, X,
-  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play, Hand,
+  Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play, Hand, Disc3,
 } from "lucide-react";
 import { DEFAULT_DESIGN, BEDS, edgePicture, starterDesign, type Artwork, type PieceEdit } from "@/lib/types";
 import type { SwitchName } from "@/lib/clickSound";
@@ -16,10 +16,12 @@ import { mmToArt } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
 import { pickerPalette, replaceFilament } from "@/lib/colors";
 import { export3mf, exportStlZip, download, filamentColors, printGroups } from "@/lib/export3mf";
+import { loadPrefs, savePrefs, shadeCard, toPaint, type FilamentPrefs } from "@/lib/filaments";
 import { useHistory } from "./useHistory";
 import { FitDialog, type ExportState, type Format } from "./FitDialog";
 import { useModel } from "./useModel";
-import { Btn, ColorPick, cx, PaletteContext } from "./ui";
+import { Btn, ColorPick, cx, PaletteContext, Toggle } from "./ui";
+import FilamentsPanel from "./FilamentsPanel";
 import { Logo } from "./Logo";
 import ArtworkPanel, { ArtColoursPanel } from "./ArtworkPanel";
 import ColourPop from "./ColourPop";
@@ -31,7 +33,7 @@ import {
 
 const Viewport3D = dynamic(() => import("./Viewport3D"), { ssr: false, loading: () => <div className="grid h-full place-items-center text-sm text-muted">Warming up the 3D view…</div> });
 
-type Tab = "art" | "shape" | "text" | "shell" | "palette" | "colors" | "switch" | "charm" | "under" | "fit" | "project";
+type Tab = "art" | "shape" | "text" | "shell" | "palette" | "colors" | "switch" | "charm" | "under" | "fit" | "project" | "filaments";
 const I = "size-[18px]";
 /** rail groups, by the part of the clicker they change; whole-clicker tools sit at the bottom */
 const GROUPS: { label: string; tools: { id: Tab; label: string; icon: React.ReactNode }[] }[] = [
@@ -52,6 +54,7 @@ const GROUPS: { label: string; tools: { id: Tab; label: string; icon: React.Reac
   ] },
   { label: "", tools: [
     { id: "palette", label: "Palette", icon: <Palette className={I} /> },
+    { id: "filaments", label: "My filaments", icon: <Disc3 className={I} /> },
     { id: "project", label: "Project", icon: <FolderOpen className={I} /> },
   ] },
 ];
@@ -107,10 +110,21 @@ export default function Studio() {
     return () => q.removeEventListener("change", on);
   }, []);
 
-  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 3500); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), Math.max(3500, toast.length * 60)); return () => clearTimeout(t); }, [toast]);
+
+  // the user's own spools belong to this browser, not to the design
+  const [spoolPrefs, setSpoolPrefs] = useState<FilamentPrefs>(loadPrefs);
+  useEffect(() => savePrefs(spoolPrefs), [spoolPrefs]);
+  // renaming a spool must not rebuild the model
+  const paintKey = JSON.stringify(toPaint(spoolPrefs));
+  const paint = useMemo(() => JSON.parse(paintKey) as ReturnType<typeof toPaint>, [paintKey]);
+  const useMine = (on: boolean) => {
+    setSpoolPrefs((p) => ({ ...p, on }));
+    if (on && !spoolPrefs.spools.some((s) => s.on)) setTab("filaments");
+  };
 
   // all the heavy geometry runs in a web worker, so the page never freezes
-  const { model, building, checkExport, error: modelError } = useModel(design, art, locked ?? null, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`));
+  const { model, building, checkExport, error: modelError } = useModel(design, art, locked ?? null, (f) => setToast(`Couldn't find the font “${f}” on Google Fonts`), paint);
 
   // A recessed picture is built from the cap outline. Freezing the larger
   // shell as the input would add the wall and clearance a second time.
@@ -210,14 +224,18 @@ export default function Studio() {
         return;
       }
       setExporting({ format, phase: "packing" });
-      const file = format === "3MF" ? await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji)
+      const file = format === "3MF" ? await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji, model.recipes.some(r => r.under) ? paint?.layer : undefined)
         : await exportStlZip(model.parts, !!art?.twemoji);
       if (id !== exportId.current) return;
       download(file, (name || "clicker") + (format === "3MF" ? ".3mf" : "-stl.zip"));
       setExporting(null);
-      setToast(model.parts.some(p => p.stage === "support")
-        ? format + " ready. Remove the round support disc before fitting the switch."
-        : format === "3MF" ? "3MF ready. In Bambu Studio use File → Open Project to keep the colours." : "STL pack ready.");
+      const layer = model.recipes.some(r => r.under) ? paint?.layer : undefined;
+      setToast([
+        format === "STL" ? layer ? "STL pack ready, but STL has no colours. Use the 3MF for shades." : "STL pack ready."
+          : layer ? `3MF ready. Use File → Open Project and slice at ${layer} mm layers to get the shades.`
+          : "3MF ready. In Bambu Studio use File → Open Project to keep the colours.",
+        model.parts.some(p => p.stage === "support") && "Remove the round support disc before fitting the switch.",
+      ].filter(Boolean).join(" "));
     } catch (error) {
       if (id === exportId.current) setExporting({ format, phase: "error", message: error instanceof Error ? error.message : "Couldn’t verify or pack the model." });
     }
@@ -251,6 +269,7 @@ export default function Studio() {
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
+      case "filaments": return <FilamentsPanel prefs={spoolPrefs} set={setSpoolPrefs} recipes={paint && model ? model.recipes : []} sculpted={!!design.starter} building={building} />;
       case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={() => doExport("STL")} />;
       default: return null;
     }
@@ -270,8 +289,12 @@ export default function Studio() {
   const card = "rounded-2xl border border-line bg-panel/95 shadow-soft backdrop-blur";
   // "auto" is the dark textured build sheet, which reads well in both themes
   const plate = design.colors.plate === "auto" ? "#2b2e34" : design.colors.plate;
-  const palette = useMemo(() => pickerPalette(model ? filamentColors(printGroups(model.parts)) : [], art), [model, art]);
-  const { filaments } = palette;
+  const filaments = useMemo(() => model ? filamentColors(printGroups(model.parts)) : [], [model]);
+  // Limited to the user's spools, the pickers offer those, plus the shades they make where shading works.
+  const shaded = !!paint?.shades && !design.starter && (tab === "colors" || tab === "text" || pick.length > 0);
+  const palette = useMemo(() => paint
+    ? { filaments: paint.spools.map((s) => s.hex), names: paint.spools.map((s) => spoolPrefs.spools.find((x) => x.id === s.id)?.name ?? ""), more: shaded ? shadeCard(paint) : [] }
+    : pickerPalette(filaments, art), [paint, shaded, spoolPrefs.spools, filaments, art]);
   const changeFilament = (from: string, to: string) => {
     if (building || from === to.toLowerCase()) return;
     reset({ name, locked, ...replaceFilament(design, art, from, to) });
@@ -386,7 +409,7 @@ export default function Studio() {
         <section className={cx(panelBox, tab !== "art" && "hidden")}>
           {panelHead("Picture")}
           <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
-            <ArtworkPanel model={building ? null : model} project={project} onProject={openProject} onStarter={onStarter} setArt={setArt} onNewArt={onNewArt}>
+            <ArtworkPanel model={building ? null : model} project={project} onProject={openProject} onStarter={onStarter} setArt={setArt} onNewArt={onNewArt} recoloured={!!paint}>
               {design.starter ? <StarterPanel {...props} /> : <ArtPlacementPanel {...props} />}
             </ArtworkPanel>
           </div>
@@ -453,16 +476,23 @@ export default function Studio() {
                 Load these filaments <Paintbrush className="size-3.5" />
               </div>
               <div className="scroll-thin grid max-h-[calc(100dvh-180px)] grid-cols-4 gap-x-1.5 gap-y-2 overflow-y-auto py-1">
-                {filaments.map((c, i) => (
+                {filaments.map((c, i) => paint ? (
+                  <button key={c} type="button" onClick={() => setTab("filaments")} title={spoolPrefs.spools.find((s) => s.hex === c)?.name || c}
+                    className="group flex w-full min-w-0 flex-col items-center gap-1 rounded-lg text-[10.5px] font-semibold text-muted hover:text-accent">
+                    <span className="spool transition group-hover:scale-105" style={{ "--c": c } as React.CSSProperties} />
+                    <span className="max-w-full truncate">{spoolPrefs.spools.find((s) => s.hex === c)?.name || i + 1}</span>
+                  </button>
+                ) : (
                   <ColorPick key={c} spool={i + 1} value={c} disabled={building} onChange={to => changeFilament(c, to)} />
                 ))}
               </div>
+              <div className="mt-2 border-t border-line pt-2.5"><Toggle label="Only my filaments" checked={spoolPrefs.on} onChange={useMine} /></div>
             </div>
           )}
         </div>
         </>}
         </PaletteContext>
-        {toast && <div className="pop-in absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full bg-ink px-4 py-2 text-xs font-semibold text-panel shadow-soft">{toast}</div>}
+        {toast && <div className="pop-in absolute left-1/2 top-16 z-30 -translate-x-1/2 w-max max-w-[min(560px,calc(100%-24px))] rounded-2xl bg-ink px-4 py-2 text-center text-xs font-semibold text-panel shadow-soft">{toast}</div>}
       </main>
       </div>
     </div>

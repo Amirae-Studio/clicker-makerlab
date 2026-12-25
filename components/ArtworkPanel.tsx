@@ -35,11 +35,13 @@ interface Props {
   setArt: (a: Artwork | null) => void;
   /** a brand-new picture */
   onNewArt: (a: Artwork) => void;
+  /** the model is recoloured to the user's filaments */
+  recoloured?: boolean;
   /** settings shown right under the picture (depth, top) */
   children?: React.ReactNode;
 }
 
-export default function ArtworkPanel({ model, project, onProject, onStarter, setArt, onNewArt, children }: Props) {
+export default function ArtworkPanel({ model, project, onProject, onStarter, setArt, onNewArt, recoloured, children }: Props) {
   const { design: { starter }, art } = project;
   const [src, setSrc] = useState<Src>(starter ? "sticker" : "photo");
   const [editing, setEditing] = useState(!!starter);
@@ -135,7 +137,7 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
           )}
           {src === "sticker" && (
             <div className="space-y-3">
-              <StarterKit model={model} gallery={gallery} setGallery={setGallery} project={project}
+              <StarterKit model={model} gallery={gallery} setGallery={setGallery} project={project} recoloured={recoloured}
                 onSticker={s => run(() => makeSvg(s.svg, s.name, "sticker", progress))}
                 onProject={item => {
                   setNColors(null);

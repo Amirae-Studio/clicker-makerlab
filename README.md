@@ -33,6 +33,15 @@ New starters include a 3D thumbnail of the assembled clicker in the JSON's optio
 
 **Picture → Tracing → Remove shadows** evens out drop shadows on a plain background and darker shading on the subject before the picture is traced. It is off by default and saved with the project. It runs on the pixels in [lib/shadows.ts](./lib/shadows.ts), before the tracer sees them. Outlines, small marks and very dark areas are left alone. Photos with busy backgrounds only improve partly.
 
+## My filaments
+
+**My filaments** holds the spools you own, and **Only my filaments** prints the clicker with nothing else. Designs keep their own colours, so turning it off brings them back. The spools are saved in the browser, not in the project, so a shared design adapts to whoever opens it.
+
+**Mix shades by layering** works like HueForge: a thin layer of one filament over another lets the lower one shine through, so yellow over black prints as a dark yellow and yellow over white as a light one. It applies to the flat colours and lettering on the button top. The shell and the 3D starters use the closest whole filament.
+
+- [lib/filaments.ts](./lib/filaments.ts) predicts the colours and picks the mixes. A filament hides what is below it by `sqrt(thickness / (TD / 10))`, the relation used by [AutoForge](https://github.com/hvoss-techfak/AutoForge). TD is the transmission distance HueForge lists. Starting values follow [Prusa's table](https://help.prusa3d.com/article/hueforge-filament-transparency-values-and-hexcodes_762314).
+- [lib/build.ts](./lib/build.ts) makes the stacks as separate, touching parts. Each change of filament sits on a layer line, so slice at the layer height chosen in the panel (0.2 mm first layer). The 3MF carries both.
+
 ## Scale check
 
 **Scale** in the 3D view rests the clicker on a see-through, life-size hand (180 mm, wrist crease to middle fingertip). The hand is preview only and never exported.
