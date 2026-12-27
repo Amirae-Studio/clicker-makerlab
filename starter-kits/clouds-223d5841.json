@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Clouds",
+  "pro": true,
   "category": "Others",
   "design": {
     "starter": null,

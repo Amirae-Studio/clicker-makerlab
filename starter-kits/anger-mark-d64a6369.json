@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Anger mark",
+  "pro": true,
   "category": "Emojis",
   "design": {
     "starter": null,

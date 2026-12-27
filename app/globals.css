@@ -160,15 +160,21 @@ body {
 @keyframes chip-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
 /* ---------- Clicker Labs: keycaps ---------- */
+/* a tool on the rail: its key with the name printed below */
+.tool {
+  display: flex; flex-direction: column; align-items: center; gap: 5px; flex: none; width: 80px; border-radius: 11px;
+  color: var(--ink-2); font-size: 11.5px; font-weight: 600; line-height: 1.1;
+}
+.tool:hover, .tool[aria-pressed="true"] { color: var(--ink); }
 /* tool rail keys: a skirt underneath and a dished cap on top that goes down when pressed */
 .key {
-  position: relative; width: 44px; height: 44px; flex: none; border-radius: 11px;
-  background: var(--cap-skirt); color: var(--ink-2);
+  position: relative; width: 50px; height: 48px; flex: none; border-radius: 13px;
+  background: var(--cap-skirt);
   box-shadow: 0 1px 0 var(--cap-edge), 0 4px 8px -6px rgb(0 0 0 / 0.45);
   transition: transform 0.07s;
 }
 .key > .cap {
-  position: absolute; inset: 0 0 5px 0; display: grid; place-items: center; border-radius: 10px;
+  position: absolute; inset: 0 0 5px 0; display: grid; place-items: center; border-radius: 12px;
   background: linear-gradient(180deg, var(--cap-top), var(--cap));
   box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.04);
   transition: inset 0.07s, background 0.15s;
@@ -177,12 +183,11 @@ body {
   content: ""; position: absolute; inset: 5px 6px 6px; border-radius: 7px; pointer-events: none;
   background: radial-gradient(120% 90% at 50% 20%, rgb(255 255 255 / 0.55), transparent 60%);
 }
-.key:hover { color: var(--ink); }
-.key:active { transform: translateY(1px); }
-.key:active > .cap, .key[aria-pressed="true"] > .cap { inset: 3px 0 2px 0; }
-.key[aria-pressed="true"] { background: var(--accent-deep); color: #fff; }
-.key[aria-pressed="true"] > .cap { background: linear-gradient(180deg, var(--accent-2), var(--accent)); }
-.key[aria-pressed="true"] > .cap::before { background: radial-gradient(120% 90% at 50% 20%, rgb(255 255 255 / 0.25), transparent 60%); }
+.tool:active > .key { transform: translateY(1px); }
+.tool:active > .key > .cap, .tool[aria-pressed="true"] > .key > .cap { inset: 3px 0 2px 0; }
+.tool[aria-pressed="true"] > .key { background: var(--accent-deep); color: #fff; }
+.tool[aria-pressed="true"] > .key > .cap { background: linear-gradient(180deg, var(--accent-2), var(--accent)); }
+.tool[aria-pressed="true"] > .key > .cap::before { background: radial-gradient(120% 90% at 50% 20%, rgb(255 255 255 / 0.25), transparent 60%); }
 
 /* the export key: a wide accent keycap */
 .export-key {
@@ -206,7 +211,5 @@ body {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
 
-/* the rail only scrolls when the window is too short for every key (tooltips would be clipped otherwise) */
-@media (max-height: 760px) { .rail { overflow-y: auto; } }
 .export-key.sm { height: 32px; padding: 0 13px 3px; gap: 6px; font-size: 12px; border-radius: 10px; box-shadow: inset 0 -3px 0 var(--accent-deep), inset 0 1px 0 rgb(255 255 255 / 0.25); }
 .export-key.sm:active:not(:disabled) { transform: translateY(2px); box-shadow: inset 0 -1px 0 var(--accent-deep); }

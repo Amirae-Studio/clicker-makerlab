@@ -98,6 +98,15 @@ test("transformed fills keep draw order and colour edits survive a project round
   assert.deepEqual(visibleLayers(restored), art.layers);
 });
 
+test("inline styles colour a picture without the browser's style engine, which MakerLab's CSP turns off", () => {
+  const picture = readSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+    <rect width="10" height="10" fill="#111111" style="fill: #ffcc00; stroke:none"/>
+    <g style="fill:#0000ff !important"><rect x="3" y="3" width="4" height="4"/></g>
+    <rect width="9" height="9" style="fill:#ff0000;display:none"/>
+  </svg>`);
+  assert.deepEqual(picture.palette.map(rgbHex), ["#ffcc00", "#0000ff"]);
+});
+
 test("SVG holes, stroked paths, clipping and unsupported effects", () => {
   const parse = content => readSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">${content}</svg>`);
   const donut = parse('<path fill-rule="evenodd" d="M0 0H10V10H0Z M2 2H8V8H2Z"/>');

@@ -5,6 +5,28 @@ export type XY = [number, number];
 export type XYZ = [number, number, number];
 export const tau = 2 * Math.PI;
 
+// Sweep a closed section between two shared poles. The cosine spacing gives
+// small steps around rolled edges while keeping the centre of each blade light.
+export function loft(rows: number, sides: number, point: (t: number, angle: number) => XYZ) {
+  const vertices: number[] = [], faces: number[] = [];
+  const index = (i: number, j: number) => i === 0 ? 0 : i === rows ? 1 + (rows - 1) * sides : 1 + (i - 1) * sides + j % sides;
+  for (let i = 0; i <= rows; i++) {
+    const t = .5 - .5 * Math.cos(Math.PI * i / rows);
+    for (let j = 0; j < sides; j++) {
+      if (j === 0 || (i > 0 && i < rows)) vertices.push(...point(t, tau * j / sides));
+      if (i === rows) continue;
+      const a = index(i, j), b = index(i, j + 1), c = index(i + 1, j + 1), d = index(i + 1, j);
+      if (i > 0) faces.push(a, b, c);
+      if (i + 1 < rows) faces.push(a, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+  geo.setIndex(faces);
+  geo.computeVertexNormals();
+  return geo;
+}
+
 // The cap and the matching socket rim share one contour. Keep the control
 // points in local coordinates so the whole character scales with the switch.
 export function contour(points: XY[]): Paths {
@@ -158,4 +180,22 @@ export function crownHeight(domes: THREE.BufferGeometry[], floor: number) {
     }
     return h;
   };
+}
+
+/** Rounded lumps packed at random, 0 between them and up to 1 on top. Those
+ * lower than `least` may be left out, which is faster. */
+export function crumbs(x: number, y: number, z: number, least = 0) {
+  const i = Math.floor(x), j = Math.floor(y), k = Math.floor(z);
+  let high = 0;
+  for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) for (let c = k - 1; c <= k + 1; c++) {
+    let n = Math.imul(a, 374761393) ^ Math.imul(b, 668265263) ^ Math.imul(c, 1440662683);
+    n = Math.imul(n ^ (n >>> 13), 1274126177); n ^= n >>> 16;
+    // The bytes of the hash give the place and size of the lump in this cell.
+    const size = .5 + .42 * (n >>> 24) / 255;
+    if (size <= high || size < least) continue;
+    const u = x - a - (n & 255) / 255, v = y - b - (n >>> 8 & 255) / 255, w = z - c - (n >>> 16 & 255) / 255;
+    const d = (u * u + v * v + w * w) / (size * size);
+    if (d < 1) high = Math.max(high, size * (1 - d));
+  }
+  return high;
 }

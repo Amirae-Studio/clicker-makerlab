@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Blue Bird",
+  "pro": true,
   "category": "Birds",
   "design": {
     "starter": null,

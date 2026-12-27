@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Pink flower",
+  "pro": true,
   "category": "Flowers",
   "design": {
     "starter": null,

@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Octopus",
+  "pro": true,
   "category": "Sea creatures",
   "design": {
     "starter": null,

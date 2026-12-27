@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { asset } from "./assets";
 import type { Model } from "./build";
 
 export type SwitchView = "cutaway" | "isolated" | "exploded";
@@ -50,7 +51,7 @@ export function switchMount(model: Pick<Model, "mech" | "mechAngle" | "dims">) {
 
 let pending: Promise<CherryMx> | undefined;
 export function loadCherryMx() {
-  pending ??= fetch("/models/cherry_mx_reference_2020.obj").then(async response => {
+  pending ??= fetch(asset("/models/cherry_mx_reference_2020.obj")).then(async response => {
     if (!response.ok) throw new Error("Missing switch preview");
     return parseCherryMx(await response.text());
   }).catch(error => {

@@ -8,10 +8,15 @@ export const KIT_CATEGORIES = [
 ] as const;
 export type KitCategory = typeof KIT_CATEGORIES[number];
 
-export type Project = { v: 1; name: string; design: Design; art: Artwork | null; locked?: Paths };
-export type Sticker = { name: string; svg: string };
+export type Project = {
+  v: 1; name: string; design: Design; art: Artwork | null; locked?: Paths;
+  /** A Pro clicker from the starter kit, or a design made from one. */
+  pro?: true;
+  /** Pro features that came with a free kit clicker, so they stay free in designs made from it (lib/pro.ts). */
+  included?: string[];
+};
 export type KitProject = Project & { preview?: string; category?: KitCategory };
-export type KitItem = (KitProject | Sticker) & { id: string };
+export type KitItem = KitProject & { id: string };
 
 function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -25,10 +30,9 @@ function isArtwork(a: unknown): a is Artwork {
 }
 
 // Accept ordinary Save downloads, including projects that predate newer design settings.
-export function readKitItem(value: unknown, fallbackName: string): KitProject | Sticker | null {
+export function readKitItem(value: unknown, fallbackName: string): KitProject | null {
   if (!record(value)) return null;
   const name = typeof value.name === "string" && value.name.trim() || fallbackName;
-  if (typeof value.svg === "string" && /^\s*<svg\b/i.test(value.svg)) return { name, svg: value.svg };
   const d = value.design;
   if (!record(d) || !record(d.shape) || typeof d.shape.id !== "string" ||
       (d.texts !== undefined && !Array.isArray(d.texts))) return null;
@@ -42,6 +46,10 @@ export function readKitItem(value: unknown, fallbackName: string): KitProject | 
   // Plain Save downloads have no category. The gallery lists those, and unknown ones, under Others.
   const category = KIT_CATEGORIES.find(c => c === value.category);
   if (category) project.category = category;
+  if (value.pro === true) project.pro = true;
+  if (Array.isArray(value.included) && value.included.length && value.included.every(use => typeof use === "string")) {
+    project.included = value.included;
+  }
   if (design.shape.lock && Array.isArray(value.locked) && value.locked.every(path =>
     Array.isArray(path) && path.every(p => record(p) && Number.isFinite(p.X) && Number.isFinite(p.Y))
   )) project.locked = value.locked;

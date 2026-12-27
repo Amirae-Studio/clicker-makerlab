@@ -1,0 +1,128 @@
+1
+00:00:00,700 --> 00:00:04,050
+Want to turn a picture into a clicker you can 3D print?
+
+2
+00:00:03,780 --> 00:00:05,400
+This is Clicker Lab.
+
+3
+00:00:06,070 --> 00:00:08,370
+The quickest way to start is an emoji.
+
+4
+00:00:08,370 --> 00:00:10,560
+Pick one, and it becomes a real clicker,
+
+5
+00:00:10,560 --> 00:00:14,290
+with a button, a shell, and a slot for a keyboard switch.
+
+6
+00:00:14,290 --> 00:00:16,240
+But you can use your own picture, too.
+
+7
+00:00:16,240 --> 00:00:19,240
+Just drop it in, and Clicker Lab traces it for you.
+
+8
+00:00:19,760 --> 00:00:22,640
+See how those little spikes are missing their yellow?
+
+9
+00:00:22,640 --> 00:00:26,690
+Open Tracing, change 4 colours to 5, and re-analyse.
+
+10
+00:00:27,290 --> 00:00:28,690
+There they are!
+
+11
+00:00:29,200 --> 00:00:30,650
+Now make it yours.
+
+12
+00:00:30,650 --> 00:00:32,170
+Give the walls a fluted pattern,
+
+13
+00:00:32,170 --> 00:00:35,930
+and switch the shell to a sunny yellow.
+
+14
+00:00:35,930 --> 00:00:37,830
+Hit Play, and press it!
+
+15
+00:00:39,000 --> 00:00:42,390
+You can even try different switches.
+
+16
+00:00:42,390 --> 00:00:44,080
+Want to know how big it’ll be?
+
+17
+00:00:44,080 --> 00:00:47,380
+Tap Scale, and see it in an average adult hand.
+
+18
+00:00:48,280 --> 00:00:50,610
+When you’re happy, hit Export.
+
+19
+00:00:50,610 --> 00:00:54,530
+If the switch doesn’t quite fit, one click fixes it.
+
+20
+00:00:54,530 --> 00:00:56,880
+And your file is ready to print.
+
+21
+00:00:57,540 --> 00:00:59,120
+And that’s just one!
+
+22
+00:00:59,540 --> 00:01:02,080
+There are full 3D clickers, too!
+
+23
+00:01:02,080 --> 00:01:05,800
+Pick this little mushroom, and give it a whole new look with one click.
+
+24
+00:01:06,960 --> 00:01:09,100
+Or how about a cat in a box?
+
+25
+00:01:10,170 --> 00:01:11,120
+Want a head start?
+
+26
+00:01:11,120 --> 00:01:12,820
+Open the starter kit.
+
+27
+00:01:12,820 --> 00:01:16,070
+Animals, food, flowers, even cars.
+
+28
+00:01:16,070 --> 00:01:17,730
+And the collection keeps growing,
+
+29
+00:01:17,730 --> 00:01:20,030
+with new clickers added all the time.
+
+30
+00:01:20,570 --> 00:01:24,010
+Foxes, pandas, octopuses, dinosaurs…
+
+31
+00:01:24,010 --> 00:01:26,400
+If you can picture it, you can click it.
+
+32
+00:01:26,680 --> 00:01:29,900
+Clicker Lab. Build print-ready clicker fidgets.
+

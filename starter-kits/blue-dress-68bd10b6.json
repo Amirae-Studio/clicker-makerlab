@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Blue Dress",
+  "pro": true,
   "category": "Others",
   "design": {
     "starter": null,

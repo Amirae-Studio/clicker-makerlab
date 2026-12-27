@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Cherry Skull",
+  "pro": true,
   "category": "Others",
   "design": {
     "starter": null,

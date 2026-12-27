@@ -3,9 +3,11 @@ import { bounds, circle, extrude, mergeSimple, offset, scale, solid, transform, 
 import type { Part } from "./build";
 import type { Design } from "./types";
 import { collectibleProfile, sculptCollectible } from "./collectibles";
-import { isCollectible, type IceCream, type Starter } from "./starters";
+import { isPlant, isCollectible, type Burger, type IceCream, type Starter } from "./starters";
 
 import { contour, pillow, bead, cord, tau, turned, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
+import { potProfile, sculptPlant } from "./plants";
+import { macaronBore } from "./macaron";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
 
 function star() {
@@ -42,13 +44,15 @@ function footprint(id: Starter): Paths {
 
 export function starterOutline(id: Starter, size: number, inset: number, options: Design["sculpt"]) {
   const shape = id === "paw" ? padOutline(options.pad) : footprint(id), box = bounds(shape)!;
+  if (id === "macaron") size *= macaronBore(options);
   const lid = scale(shape, (size - 2 * inset) / Math.max(box.w, box.h));
   return { lid, shell: offset(lid, inset) };
 }
 
 // Raised rim, turned bamboo hoops and the curved cup profile. Only the
 // outside moves, leaving the bore straight for the full switch travel.
-export function wallProfile(id: Starter | null, h: number, wall: number, options: Design["sculpt"]) {
+export function wallProfile(id: Starter | null, h: number, wall: number, options: Design["sculpt"], radius: number) {
+  if (isPlant(id)) return potProfile(options.pot, h, wall, radius, id);
   if (isCollectible(id)) return collectibleProfile(id, h, wall);
   if (id === "mushroom") return (_x: number, _y: number, z: number) => stemRelief(options.stem, z / h);
   if (id === "bun") return (_x: number, _y: number, z: number) =>
@@ -67,9 +71,10 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
     .54 * Math.sin(Math.PI * z / h) ** 2;
 }
 
-export function sculpt(id: Exclude<Starter, IceCream>, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+export function sculpt(id: Exclude<Starter, IceCream | Burger | "macaron">, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+  if (isPlant(id)) return sculptPlant(id, bounds(lid)!.w / 2, top, d, shellH, shellRadius, wall);
   if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
-  if (id === "paw" || id === "egg" || id === "macaron" || id === "panic" || id === "cat" || id === "mushroom")
+  if (id === "paw" || id === "egg" || id === "panic" || id === "cat" || id === "mushroom")
     return sculptCharacter(id, lid, top, shellH, d);
   const colors = d.colors;
   const parts: Part[] = [];

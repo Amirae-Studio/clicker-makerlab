@@ -1,7 +1,9 @@
 "use client";
 import { createContext, useContext, useId, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import Image from "next/image";
 import { Check, ChevronDown, Pipette, RotateCcw } from "lucide-react";
+import { asset } from "@/lib/assets";
 import { pickerPalette } from "@/lib/colors";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -16,6 +18,96 @@ export function Section({ title, children, action }: { title: string; hint?: Rea
       </div>
       <div className="space-y-3">{children}</div>
     </section>
+  );
+}
+
+/**
+ * A heading that opens. Closed controls aren't rendered, so sliders can measure themselves.
+ * `now` sums up what is inside while it is closed.
+ */
+export function Fold({ title, now, children, startOpen = false }: { title: string; now?: ReactNode; children: ReactNode; startOpen?: boolean }) {
+  const [open, setOpen] = useState(startOpen);
+  const box = useRef<HTMLElement>(null), clicked = useRef(false);
+  // A row near the bottom would otherwise open out of sight.
+  useEffect(() => {
+    if (open && clicked.current) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    clicked.current = false;
+  }, [open]);
+  return (
+    <section ref={box} className="scroll-mt-14 border-b border-line px-4 last:border-b-0">
+      <button type="button" aria-expanded={open} onClick={() => { clicked.current = true; setOpen(!open); }}
+        className="flex w-full items-center gap-2 py-4 text-left text-[13.5px] font-bold text-ink-2 hover:text-ink">
+        <span className="shrink-0">{title}</span>
+        <span className="min-w-0 flex-1 truncate text-right text-xs font-medium text-muted">{!open && now}</span>
+        <ChevronDown className={cx("size-4 shrink-0 text-muted transition-transform", open && "rotate-180")} />
+      </button>
+      {open && <div className="space-y-3 pb-4">{children}</div>}
+    </section>
+  );
+}
+
+/** A choice between ways to build the clicker, each shown as a picture of the result (public/options/). */
+export function PictureChoice<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: { id: T; image: string; title: string; hint: string }[]; onChange: (v: T) => void;
+}) {
+  return (
+    <div role="group" aria-label={label} className="grid grid-cols-2 gap-2">
+      {options.map((o) => (
+        <button key={o.id} type="button" aria-pressed={value === o.id} onClick={() => onChange(o.id)}
+          className={cx("relative flex flex-col overflow-hidden rounded-xl border-2 text-left transition",
+            value === o.id ? "border-accent bg-accent-soft" : "border-line bg-panel hover:border-line-2")}>
+          <span className={cx("grid w-full place-items-center px-2 py-2.5", value !== o.id && "bg-sunk/50")}>
+            <Image src={asset(`/options/${o.image}.webp`)} alt="" width={128} height={96} unoptimized />
+          </span>
+          <span className="block px-2.5 pb-2.5 pt-1.5">
+            <span className="block text-[13px] font-bold text-ink">{o.title}</span>
+            <span className="mt-0.5 block text-[11px] font-medium leading-snug text-ink-2">{o.hint}</span>
+          </span>
+          {value === o.id && <Check aria-hidden className="absolute right-1.5 top-1.5 size-5 rounded-full bg-accent p-1 text-white" />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A choice that changes the model, shown as a picture of that model. Colours are `Swatches`. */
+export function ModelTile({ image, label, active, onClick }: { image: string; label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={active} onClick={onClick}
+      className={cx("relative flex flex-col overflow-hidden rounded-xl border-2 transition",
+        active ? "border-accent bg-accent-soft text-accent" : "border-line bg-sunk/60 text-ink-2 hover:border-line-2 hover:text-ink")}>
+      <Image src={asset(image)} alt="" width={120} height={90} unoptimized className="aspect-[4/3] w-full object-contain" />
+      <span className="grid w-full flex-1 place-items-center px-1 py-1 text-center text-[11px] font-bold leading-tight">{label}</span>
+      {active && <Check aria-hidden className="absolute left-1 top-1 size-4 rounded-full bg-accent p-0.5 text-white" />}
+    </button>
+  );
+}
+
+/** Tiles in whole rows where the count allows it. */
+export function TileGrid({ label, count, children }: { label: string; count: number; children: ReactNode }) {
+  return <div role="group" aria-label={label} className={cx("grid gap-1.5", count === 4 || count > 6 ? "grid-cols-4" : "grid-cols-3")}>{children}</div>;
+}
+
+/** A choice that changes only a colour: round dots, with the name of the current one. Shapes are `ModelTile`s. */
+export function Swatches<T extends string>({ label, colors, value, onChange }: {
+  label: string; colors: Record<T, string>; /** the colour now, which may be none of these */ value: string; onChange: (name: T) => void;
+}) {
+  const names = Object.keys(colors) as T[];
+  const now = names.find((n) => colors[n] === value);
+  return (
+    <div>
+      <div className="mb-1.5 flex items-baseline justify-between gap-2">
+        <Label>{label}</Label>
+        <span className="text-xs font-medium text-muted">{now ?? "Your own"}</span>
+      </div>
+      <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+        {names.map((n) => (
+          <button key={n} type="button" title={n} aria-label={n} aria-pressed={n === now} onClick={() => onChange(n)}
+            className={cx("size-7 rounded-full border border-black/15 ring-offset-2 ring-offset-panel transition dark:border-white/20",
+              n === now ? "ring-2 ring-accent" : "hover:ring-2 hover:ring-line-2")} style={{ background: colors[n] }} />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -75,10 +167,19 @@ export function Slider({ label, value, min, max, step = 1, unit = "", tip, onCha
   const [draft, setDraft] = useState<string | null>(null);
   const lab = useRef<HTMLSpanElement>(null), val = useRef<HTMLSpanElement>(null);
   const [edge, setEdge] = useState<[number, number]>([64, 56]);
+  // Watched rather than measured once: the picture panel stays mounted while it is hidden, where every width is 0.
   useLayoutEffect(() => {
-    const l = (lab.current?.offsetWidth ?? 50) + 26, r = (val.current?.offsetWidth ?? 40) + 24;
-    if (Math.abs(l - edge[0]) > 0.5 || Math.abs(r - edge[1]) > 0.5) setEdge([l, r]);
-  }, [edge, label, tip, draft, format, value, unit]);
+    const measure = () => {
+      if (!lab.current?.offsetWidth) return;
+      const l = lab.current.offsetWidth + 26, r = (val.current?.offsetWidth ?? 40) + 24;
+      setEdge((now) => (Math.abs(l - now[0]) > 0.5 || Math.abs(r - now[1]) > 0.5 ? [l, r] : now));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (lab.current) observer.observe(lab.current);
+    if (val.current) observer.observe(val.current);
+    return () => observer.disconnect();
+  }, [draft]);
   const [L, R] = edge;
   const pos = `calc(${L}px + (100% - ${L + R}px) * ${t})`;
   const shown = format ? format(value) : `${value.toFixed(dec)}`;
@@ -280,7 +381,7 @@ export function ColorPick({ label, value, onChange, compact, spool, disabled }: 
           {spool}
         </button>
       ) : (
-        <button type="button" ref={trigger} popoverTarget={id} aria-label={compact ? `Change colour ${value}` : undefined}
+        <button type="button" ref={trigger} popoverTarget={id} aria-label={compact ? `Change ${label ?? "colour"} ${value}` : undefined}
           className={cx("flex w-full items-center gap-3 rounded-xl border border-line bg-panel text-left transition hover:border-line-2", compact ? "p-1" : "px-2.5 py-2")}>
           <span className="size-7 shrink-0 rounded-lg border border-black/10 shadow-inner" style={{ background: value }} />
           {!compact && (

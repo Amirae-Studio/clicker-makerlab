@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
 import { bounds, circle, fromPoints, sliceMesh, toSvgD, union, type Paths } from "@/lib/geom";
+import { isPlant } from "@/lib/starters";
 import type { Model, Part } from "@/lib/build";
 import type { Artwork, Design } from "@/lib/types";
 import { Move } from "lucide-react";
@@ -58,11 +59,12 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
     .filter(p => p.key.startsWith("sculpt-") && !["sculpt-neck", "sculpt-gills", "sculpt-sugarEdge", "sculpt-crumb", "sculpt-biscuit", "sculpt-gasket"].includes(p.key))
     .sort((a, b) => Number(a.stage === "lid") - Number(b.stage === "lid"))
     .map(p => {
-      if (p.key !== "sculpt-crown") return { key: p.key, color: p.color, path: projectDetail(p) };
+      if (p.key !== "sculpt-crown" || isPlant(design.starter)) return { key: p.key, color: p.color, path: projectDetail(p) };
       // Most crowns match the plate. Only slice the ones with a different footprint.
       if (!p.geo.boundingBox) p.geo.computeBoundingBox();
       const box = p.geo.boundingBox!;
-      const path = design.starter === "mushroom" || design.starter === "macaron" ? circle(0, 0, box.max.x, 128)
+      const path = design.starter === "mushroom" || design.starter === "burger" ? circle(0, 0, box.max.x, 128)
+        : design.starter === "macaron" ? sliceMesh(p.geo, box.min.z + 3.7, "solid")
         : design.starter === "paw" || design.starter === "egg" ? sliceMesh(p.geo, box.min.z + .1) : [];
       return { key: p.key, color: p.color, path: toSvgD(path) };
     }), [model, design.starter]);

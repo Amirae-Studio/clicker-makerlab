@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { Model } from "./build";
 import { starterDirection } from "./starters";
 import type { Design } from "./types";
+import { webglContext } from "./webgl";
 
 const width = 384, height = 320;
 
@@ -60,18 +61,62 @@ export function previewScene(model: Model, design: Design) {
   } };
 }
 
+// MakerLab requires a cover even when the browser has blocked WebGL. Draw
+// upward-facing triangles from the actual parts in bottom-to-top order.
+function flatCover(model: Model, scale: number, type: string) {
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Couldn’t draw the clicker preview.");
+  const box = new THREE.Box3();
+  const parts = model.parts.filter(p => p.print && p.stage !== "support");
+  for (const { geo } of parts) {
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    box.union(geo.boundingBox!);
+  }
+  const centre = box.getCenter(new THREE.Vector3());
+  const span = box.getSize(new THREE.Vector3());
+  const ratio = .9 * Math.min(canvas.width / span.x, canvas.height / span.y);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.scale(ratio, -ratio);
+  ctx.translate(-centre.x, -centre.y);
+  for (const { geo, color } of parts.sort((a, b) => a.geo.boundingBox!.max.z - b.geo.boundingBox!.max.z)) {
+    const p = geo.attributes.position;
+    ctx.beginPath();
+    for (let i = 0; i < (geo.index?.count ?? p.count); i += 3) {
+      const a = geo.index?.getX(i) ?? i, b = geo.index?.getX(i+1) ?? i+1, c = geo.index?.getX(i+2) ?? i+2;
+      const x = p.getX(a), y = p.getY(a);
+      if ((p.getX(b) - x) * (p.getY(c) - y) <= (p.getY(b) - y) * (p.getX(c) - x)) continue;
+      ctx.moveTo(x, y);
+      ctx.lineTo(p.getX(b), p.getY(b));
+      ctx.lineTo(p.getX(c), p.getY(c));
+      ctx.closePath();
+    }
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  return canvas.toDataURL(type, .94);
+}
+
 /** One offscreen canvas for the whole gallery. Only the resulting image goes in the JSON. */
-export function createPreviewRenderer() {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-  renderer.setSize(width, height, false);
+export function createPreviewRenderer(scale = 1, type = "image/webp") {
+  const canvas = document.createElement("canvas");
+  const context = webglContext(canvas);
+  const flat = (model: Model) => flatCover(model, scale, type);
+  if (!context) return { render: flat, dispose() {} };
+  const renderer = new THREE.WebGLRenderer({ canvas, context, alpha: true });
+  renderer.setSize(width * scale, height * scale, false);
   renderer.shadowMap.enabled = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   return {
     render(model: Model, design: Design) {
+      if (context.isContextLost()) return flat(model);
       const { scene, view, dispose } = previewScene(model, design);
       try {
         renderer.render(scene, view);
-        return renderer.domElement.toDataURL("image/webp", .94);
+        if (context.isContextLost()) return flat(model);
+        return renderer.domElement.toDataURL(type, .94);
       } finally {
         dispose();
       }
@@ -81,4 +126,10 @@ export function createPreviewRenderer() {
       renderer.forceContextLoss();
     },
   };
+}
+
+/** A larger PNG of the assembled clicker, for MakerLab's export window. */
+export function renderCover(model: Model, design: Design) {
+  const renderer = createPreviewRenderer(1024 / width, "image/png");
+  try { return renderer.render(model, design); } finally { renderer.dispose(); }
 }

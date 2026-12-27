@@ -1,6 +1,7 @@
 {
   "v": 1,
   "name": "Owl",
+  "pro": true,
   "category": "Birds",
   "design": {
     "starter": null,

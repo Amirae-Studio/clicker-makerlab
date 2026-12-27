@@ -6,11 +6,17 @@ Run from the project root (Blender 4.4 or newer, which bundles OpenVDB):
 
 Every solid is a signed distance field, meshed by OpenVDB and reduced with
 Blender's Decimate modifier, so each part comes out closed. Names limit the
-run to some of: soft twist scoop double trio toppers.
+run to some of: soft twist scoop-over scoop-in double-over double-in toppers.
 
 Units: the button is 20 units in radius and its top is z = 0. Up to NECK the
 ice cream slides inside the cone, so nothing there may pass r = 20.
 Front is -Y.
+
+Scoops come in two fits, so no neck ever shows between ice cream and rim:
+  -in    a ball narrower than a cup's opening, which sinks into it.
+  -over  a ball wider than the cone. Its ruffle is a skirt hanging outside the
+         rim, with a groove between SKIRT and the core for the rim to rise in.
+         The app stretches the groove (lib/iceCream.ts) to suit each cone.
 """
 import json
 import struct
@@ -23,6 +29,8 @@ import numpy as np
 import openvdb
 
 NECK = 7.4
+# The groove under an -over scoop. Keep in step with HOOD in lib/iceCream.ts.
+CORE, SKIRT, HEM, CEILING = 19.7, 23.8, -6.5, 7.8
 QUANT = 0.002
 TAU = 2 * np.pi
 
@@ -131,7 +139,7 @@ def crags(f, centre, seed, amount=1.0):
     return amount * (pits - .55 * lump + .1 * grain)
 
 
-def ruffle(f, centre, radius, z, width, height, seed):
+def ruffle(f, centre, radius, z, width, height, seed, folds=0):
     """The collar squeezed out around a scoop. The lower face slopes up at
     about 45 degrees so it prints without supports."""
     x, y = f.x - centre[0], f.y - centre[1]
@@ -139,21 +147,37 @@ def ruffle(f, centre, radius, z, width, height, seed):
     u, v = np.cos(a), np.sin(a)
     wave = noise(3.1 * u, 3.1 * v, 0 * u, seed) + .5 * noise(6.3 * u, 6.3 * v, 0 * u + 5, seed)
     lift = noise(2.7 * u, 2.7 * v, 0 * u + 9, seed)
+    # Uneven gathers, as the scoop squeezes the ice cream out over a rim.
+    wave = wave + folds * np.cos(13 * a + 2.2 * noise(1.9 * u, 1.9 * v, 0 * u + 3, seed))
     rr = r - radius - 1.15 * wave
     zz = f.z - z - .75 * lift
     body = (np.sqrt((rr / width) ** 2 + (zz / height) ** 2) - 1) * min(width, height)
     return body
 
 
-def scoop(f, centre, r, seed, collar):
+def scoop(f, centre, r, seed, collar, folds=0, rough=.55):
     d = ball(f, centre, r) + crags(f, centre, seed)
     radius, z, w, h = collar
-    ring = ruffle(f, centre, radius, z, w, h, seed + 7) + .55 * crags(f, centre, seed + 20)
+    ring = ruffle(f, centre, radius, z, w, h, seed + 7, folds) + rough * crags(f, centre, seed + 20)
     return smin(d, ring, 1.3)
 
 
-def neck(f, r=19.7, top=NECK + 1.5):
-    return np.maximum(f.r - r, f.z - top)
+def hood(f, d):
+    """Hollow a scoop so that it caps the cone. Returns the solid and its skin."""
+    # The groove's roof is a 45 degree gable, so it prints without supports.
+    middle, half = (CORE + SKIRT) / 2, (SKIRT - CORE) / 2
+    groove = np.maximum(np.abs(f.r - middle) - half, (f.z - CEILING + np.abs(f.r - middle) - half) * .71)
+    # Torn pits may not break through into it.
+    cover = np.maximum(groove - 1.5, f.r - SKIRT - 1.5)
+    skin = np.maximum(smin(d, cover, 1), HEM - f.z)
+    solid = np.maximum(skin, -groove)
+    # Inside the groove only the core reaches down, to the top of the button.
+    return np.maximum(solid, np.where(f.r < middle, -f.z, -99)), skin
+
+
+def sunk(f, d):
+    """Keep a scoop inside the bore at every height, and flat on the button."""
+    return np.maximum(smax(d, f.r - 19.75, .3), -f.z)
 
 
 def slide(f, d):
@@ -196,34 +220,34 @@ def twist(f):
     return {"crown": slide(f, d)}, {"fold": np.cos(phase / 2)}
 
 
-def one_scoop(f):
-    c = (0, 0, 17)
-    d = smin(scoop(f, c, 20.6, 11, (19.6, 12, 4.1, 3.5)), neck(f), .8)
-    return {"crown": slide(f, d)}, {}
+def scoop_over(f):
+    d, skin = hood(f, scoop(f, (0, 0, 7.6), 25.2, 14, (25.2, -1.3, 5.3, 6.5), .75, .3))
+    return {"crown": d}, {"dip": skin, "skin": skin}
 
 
-def double(f):
-    a, b = (0, 0, 14.5), (.8, 0, 35.2)
-    low = slide(f, smin(scoop(f, a, 19.8, 31, (19.3, 11.8, 4.1, 3.4)), neck(f), .8))
-    high = scoop(f, b, 15.4, 52, (13.9, 28, 3.5, 2.6))
-    high = np.maximum(high, 20.5 - f.z)
+def scoop_in(f):
+    c = (0, 0, 5.4)
+    return {"crown": sunk(f, ball(f, c, 19.75) + .85 * crags(f, c, 11))}, {}
+
+
+def double_over(f):
+    a, b = (0, 0, 6.5), (.8, 0, 33.4)
+    low, skin = hood(f, scoop(f, a, 25, 31, (25.2, -1.3, 5.1, 6.5), .75, .3))
+    high = np.maximum(scoop(f, b, 19, 52, (17.2, 24.6, 4.1, 3.2)), 17 - f.z)
+    return {"crown": low, "second": high}, {"dip": high, "skin": np.minimum(skin, high)}
+
+
+def double_in(f):
+    a, b = (0, 0, 6), (.8, 0, 26.7)
+    low = sunk(f, ball(f, a, 19.4) + .85 * crags(f, a, 31))
+    high = np.maximum(scoop(f, b, 15.4, 52, (13.9, 19.5, 3.5, 2.6)), 12 - f.z)
     return {"crown": low, "second": high}, {"dip": high}
 
 
-def trio(f):
-    spots = [(0, -8.7, 8.6), (7.7, 4.6, 9.4), (-7.7, 4.6, 9.4)]
-    balls = []
-    for i, c in enumerate(spots):
-        d = ball(f, c, 10.7) + .72 * crags(f, c, 71 + 9 * i)
-        balls.append(np.maximum(d, np.hypot(f.x, f.y) - 19.75))
-    mound = np.maximum(f.r - 19.6 + .3 * noise(f.x * .3, f.y * .3, f.z * .5, 5), f.z - 2 - 1.8 * np.cos(f.r / 13))
-    return {"crown": slide(f, smin(balls[0], mound, 1)),
-            "second": np.maximum(balls[1], .6 - f.z), "third": np.maximum(balls[2], .6 - f.z)}, {}
-
-
 SHAPES = {
-    "soft": (soft, 46, (17, 7.4)), "twist": (twist, 45, (20, 8)), "scoop": (one_scoop, 40, (23, 8)),
-    "double": (double, 53, (37, 6.5)), "trio": (trio, 24, (13, 5.5)),
+    "soft": (soft, 46, (17, 7.4)), "twist": (twist, 45, (20, 8)),
+    "scoop-over": (scoop_over, 36, (20, 8)), "scoop-in": (scoop_in, 29, (16, 5)),
+    "double-over": (double_over, 56, (36, 8)), "double-in": (double_in, 45, (28.5, 6.5)),
 }
 
 
@@ -373,16 +397,20 @@ def mesh(name, f, d, faces, smooth=2):
         out = bpy.data.meshes.new_from_object(ob.evaluated_get(deps))
         ob.modifiers.clear()
         ob.data = out
-    return clean(name, ob)
+    # Merging slivers can pinch the surface into an edge that four faces
+    # share. Merge less where that happens.
+    if not any(clean(name, ob, dist) for dist in (.012, .008, .005, .003)):
+        raise SystemExit(f"{name} is not a closed solid")
+    return ob
 
 
-def clean(name, ob):
+def clean(name, ob, dist):
     """Snap to the file's precision and make sure the result is still closed."""
     bm = bmesh.new()
     bm.from_mesh(ob.data)
     for v in bm.verts:
         v.co = [round(c / QUANT) * QUANT for c in v.co]
-    bmesh.ops.dissolve_degenerate(bm, dist=.012, edges=bm.edges)
+    bmesh.ops.dissolve_degenerate(bm, dist=dist, edges=bm.edges)
     bmesh.ops.triangulate(bm, faces=bm.faces)
     for v in bm.verts:
         v.co = [round(c / QUANT) * QUANT for c in v.co]
@@ -392,15 +420,15 @@ def clean(name, ob):
     # A vertex below all its neighbours starts a layer in mid-air.
     floor = min(v.co.z for v in bm.verts)
     hang = [v.co.z for v in bm.verts if v.co.z > floor + .3 and all(e.other_vert(v).co.z > v.co.z for e in v.link_edges)]
-    bm.to_mesh(ob.data)
-    bm.free()
-    ob.data.update()
-    v = np.array([v.co for v in ob.data.vertices])
-    print(f"  {name:18} {len(ob.data.polygons):6} faces  open {open_edges}  doubled {twins}  vol {volume:8.1f}"
+    v = np.array([v.co for v in bm.verts])
+    print(f"  {name:18} {len(bm.faces):6} faces  open {open_edges}  doubled {twins}  vol {volume:8.1f}"
           f"  r {np.hypot(v[:, 0], v[:, 1]).max():5.2f}  z {v[:, 2].min():6.2f}..{v[:, 2].max():5.2f}  hanging {len(hang)}")
-    if open_edges or twins or volume <= 0:
-        raise SystemExit(f"{name} is not a closed solid")
-    return ob
+    closed = not open_edges and not twins and volume > 0
+    if closed:
+        bm.to_mesh(ob.data)
+        ob.data.update()
+    bm.free()
+    return closed
 
 
 def write(path, objects):
@@ -430,12 +458,13 @@ def main():
             write(folder / "toppers.bin", {k: mesh(k, *v, smooth=1) for k, v in toppers().items()})
             continue
         make, height, (level, run) = SHAPES[name]
-        f = Field((-27, -27, -1.05), (27, 27, height), .3)
+        wide, low = (33, HEM - 1.05) if name.endswith("over") else (27, -1.05)
+        f = Field((-wide, -wide, low), (wide, wide, height), .3)
         parts, extra = make(f)
         whole = np.minimum.reduce(list(parts.values()))
-        solids = {k: mesh(k, f, d, 24000 if k == "crown" else 17000) for k, d in parts.items()}
+        solids = {k: mesh(k, f, d, (30000 if name.endswith("over") else 24000) if k == "crown" else 17000) for k, d in parts.items()}
         solids["dip"] = mesh("dip", f, dipped(f, extra.get("dip", whole), level, run, 4), 15000)
-        solids["drizzle"] = mesh("drizzle", f, drizzled(f, whole, max(NECK + 2, level - 9)), 9000)
+        solids["drizzle"] = mesh("drizzle", f, drizzled(f, extra.get("skin", whole), max(NECK + 2, level - 9)), 9000)
         if "fold" in extra:
             # Raise every other fold just enough to give it the second flavour.
             stripe = smax(smax(whole - .16, -(whole + 1.3), .1), .13 - extra["fold"], .1)

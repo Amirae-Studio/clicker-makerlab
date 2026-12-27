@@ -35,24 +35,37 @@ async function readItem(id: string): Promise<KitItem | null> {
   }
 }
 
-export async function GET(request: Request) {
-  const gallery = new URL(request.url).searchParams.get("gallery");
-  const items = await Promise.all((await files()).map(readItem));
-  // Avoid sending complete projects and their original images to the sticker picker.
-  const visible = items.filter(item => item && (!gallery || ("svg" in item ? "stickers" : "kit") === gallery));
-  return Response.json(visible, { headers: { "Cache-Control": "no-store" } });
+export async function GET() {
+  const items = (await Promise.all((await files()).map(readItem))).filter(item => item !== null);
+  return Response.json(items, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function POST(request: Request) {
   if (!canEdit(request)) return new Response(null, { status: 403 });
   const project = readKitItem(await request.json().catch(() => null), "my-clicker");
-  if (!project || !("design" in project)) return new Response(null, { status: 400 });
+  if (!project) return new Response(null, { status: 400 });
 
   const slug = project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 60).replace(/^-|-$/g, "");
   const id = `${slug || "clicker"}-${randomUUID().slice(0, 8)}.json`;
   await mkdir(folder, { recursive: true });
   await writeFile(join(folder, id), JSON.stringify(project, null, 2) + "\n", { flag: "wx" });
   return Response.json({ id }, { status: 201 });
+}
+
+/** Move a clicker between Free and Pro. */
+export async function PATCH(request: Request) {
+  if (!canEdit(request)) return new Response(null, { status: 403 });
+  const id = new URL(request.url).searchParams.get("id");
+  const { pro } = await request.json().catch(() => null) ?? {};
+  if (typeof pro !== "boolean") return new Response(null, { status: 400 });
+  const item = id && (await files()).includes(id) ? await readItem(id) : null;
+  if (!id || !item) return new Response(null, { status: 404 });
+  const path = join(folder, id);
+  // Change only this field, so hand-written files keep everything else.
+  const data = JSON.parse(await readFile(path, "utf8"));
+  // JSON drops an undefined field, and a missing one means Free.
+  await writeFile(path, JSON.stringify({ ...data, pro: pro || undefined }, null, 2) + "\n");
+  return new Response(null, { status: 204 });
 }
 
 export async function DELETE(request: Request) {

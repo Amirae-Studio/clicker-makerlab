@@ -7,7 +7,7 @@ import type { Design } from "./types";
 import { collectibleOutline } from "./collectibles";
 import { isCollectible, type SculptOptions } from "./starters";
 
-type Character = "paw" | "egg" | "macaron" | "panic" | "cat" | "mushroom";
+type Character = "paw" | "egg" | "panic" | "cat" | "mushroom";
 type Mesh = THREE.BufferGeometry;
 type Add = (key: string, name: string, color: string, meshes: (Mesh | null)[], stage?: "shell" | "lid") => void;
 const sides = [-1, 1];
@@ -138,68 +138,6 @@ function egg(d: Design, add: Add, R: number, r: number, z: number, H: number) {
     add("rivet", "Handle rivets", c.cream, [-1, 1].map(sign =>
       bead([rim + 4, sign * 1.95, H + 1.08], [1.1, 1.1, .47])), "shell");
   }
-}
-
-// The rough feet of a macaron are rings with a fine, irregular crumb.
-function crumb(radius: number, z: number, phase: number) {
-  return mould(ovalSection(radius - 1.48, z, 1.56, 1.34), 360, (r, v, a) => {
-    const t = v - z, w = Math.max(0, (r - radius + 1.48) / 1.56);
-    const noise = Math.cos(51*a + 4*t + phase) + .76 * Math.sin(77*a - 2*t) + .6 * Math.cos(39*a + 7*t);
-    return [r + .24 * noise * w, v + .18 * Math.cos(37*a + phase) + .15 * Math.sin(62*a)];
-  });
-}
-
-function macaron(d: Design, add: Add, R: number, r: number, z: number, H: number) {
-  const s = d.sculpt, c = d.colors;
-  const radius = R * 1.17, rise = radius * .375;
-  // The upper biscuit overhangs the cream. Only its central collar descends
-  // into the lower biscuit. The two textured edges clear one another at full travel.
-  const bottom = H + Math.max(4.6, d.fit.travel) + .65;
-  const equator = bottom + 2.36;
-  const creamZ = H - s.filling + .04;
-  const side: XY[] = Array.from({ length: 52 }, (_, i) => {
-    const t = i * tau / 208;
-    return [radius * Math.cos(t), equator + rise * Math.sin(t)];
-  });
-  add("crown", "Upper biscuit", c.lid, [turned([[0, bottom], [radius - 2.4, bottom],
-    [radius - 1, bottom + .45], [radius - .26, bottom + 1.1], ...side, [0, equator + rise]])]);
-  add("neck", "Cream centre", c.cream, [extrude(circle(0, 0, r, 160), bottom - z + .45, z, .3)]);
-  add("sugarEdge", "Upper crumb", c.lid, [crumb(radius, bottom + 1.58, 1)]);
-  add("filling", "Buttercream", c.cream, [mould(ovalSection(R, creamZ + s.filling / 2, 1, s.filling / 2, 32), 160,
-    (u, v) => [R + (u - R) * (u < R ? Math.min(2, d.shell.wall - .1) : 1.36), v])], "shell");
-  const waist = Math.max(4.8, creamZ - 2.9);
-  const section: XY[] = [[R - 1, 1.4], [R - .5, 1.4]];
-  for (let i = 0; i <= 24; i++) {
-    const a = i * tau / 96;
-    section.push([R + (radius - R) * Math.sin(a), 1.4 + (waist - 1.4) * (1 - Math.cos(a))]);
-  }
-  section.push([radius - .2, waist + 1], [radius - 1.1, creamZ], [R - 1, creamZ]);
-  add("biscuit", "Lower biscuit", c.shell, [mould(section)], "shell");
-  add("crumb", "Lower crumb", c.shell, [crumb(radius, creamZ - 1.28, 0)], "shell");
-  const surface = (x: number, y: number): XYZ =>
-    [x, y, equator + rise * Math.sqrt(Math.max(0, 1 - (x*x + y*y) / radius**2))];
-  const k = radius / 18.7;
-  expression(d, add, (u, v) => surface(u * k, (v - 8.1) * k), k);
-  const sugar: Mesh[][] = [[], []];
-  // Distribute jimmies over the exposed biscuit without crossing the eyes.
-  const sites: XY[] = [];
-  for (let i = 0; sites.length < s.sprinkles && i < 400; i++) {
-    const [x, y] = polar(.85 * radius * Math.sqrt((i * .618 + .37) % 1), i * 2.13);
-    if (s.face !== "None" && y < -k && Math.abs(x) < 12 * k) continue;
-    if (sites.some(([u, v]) => Math.hypot(u - x, v - y) < 3.3 * k)) continue;
-    const [dx, dy] = polar(.9 * k, i * 1.71);
-    const start = new THREE.Vector3(...surface(x - dx, y - dy));
-    const end = new THREE.Vector3(...surface(x + dx, y + dy));
-    const axis = end.clone().sub(start);
-    const sprinkle = turned(Array.from({ length: 12 }, (_, j): XY => {
-      const a = (j < 6 ? j - 5 : j - 6) * Math.PI / 10;
-      return [.75 * k * Math.cos(a), .75 * k * Math.sin(a) + (j < 6 ? -.5 : .5) * axis.length()];
-    }), 16);
-    sprinkle.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize()));
-    sugar[sites.length % 2].push(sprinkle.translate(...surface(x, y)));
-    sites.push([x, y]);
-  }
-  sugar.forEach((g, i) => add("sugar" + i, "Sprinkles", i ? c.cream : c.trim, g));
 }
 
 function panic(d: Design, add: Add, R: number, r: number, z: number, H: number) {
@@ -400,7 +338,6 @@ export function sculptCharacter(id: Character, lid: Paths, top: number, H: numbe
   const r = bounds(lid)!.w / 2, R = r + d.fit.skirtGap + d.shell.wall, z = top - .3;
   switch (id) {
     case "paw": paw(d.sculpt, d.colors, add, R, r, z, H, lid); break;
-    case "macaron": macaron(d, add, R, r, z, H); break;
     case "egg": egg(d, add, R, r, z, H); break;
     case "panic": panic(d, add, R, r, z, H); break;
     case "cat": cat(d, add, R, r, z, H); break;

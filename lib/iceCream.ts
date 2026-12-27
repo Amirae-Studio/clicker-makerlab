@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Part } from "./build";
 import type { Design } from "./types";
 import type { IceCream, SculptOptions } from "./starters";
-import { SCOOP_FILES, type SculptFiles } from "./iceCreamModels";
+import { scoopFile, type SculptFiles } from "./iceCreamModels";
 import { bounds, mergeSimple, type Paths } from "./geom";
 import { bead, cord, crownHeight, mould, tau, type XY, type XYZ } from "./sculptPrimitives";
 
@@ -14,8 +14,12 @@ const sides = [-1, 1];
 /* ---------------- surfaces ---------------- */
 
 /** Heights and radii a cone is drawn between. The switch sits in the narrow
- * part, `waist`, from `base` up to `deck`. The button slides above it. */
-export interface ConeFrame { R: number; H: number; deck: number; waist: number; base: number; bore?: number }
+ * part, `waist`, from `base` up to `deck`. The button slides above it. A scoop
+ * that caps the cone reaches down to `hem`, and to `hood` on a full press. */
+export interface ConeFrame { R: number; H: number; deck: number; waist: number; base: number; bore?: number; hem?: number; hood?: number }
+
+/** The groove sculpted under a capping scoop, from tools/blender/ice_cream.py. */
+const HOOD = { core: 19.7, skirt: 23.8, hem: -6.5, ceiling: 7.8 };
 
 /** Height of the solid foot under the switch, in mm. */
 export const FEET: Record<Cone, number> = {
@@ -33,7 +37,9 @@ const roll = (z: number, at: number, h: number) => Math.sqrt(Math.max(0, 1 - ((z
 /** Outer radius of a cone at a height and angle, with its moulded detail. */
 export function coneRadius(style: Cone, f: ConeFrame, z: number, a: number) {
   const { R, H, deck, waist, base } = f;
-  const rim = (size: number) => size * roll(z, H - 1.75, 1.75);
+  // Under a capping scoop the cone is a slim sleeve without a lip.
+  const under = f.hood === undefined ? 0 : smoothstep(z, f.hood - 2.5, f.hood), sleeve = (f.bore ?? R - 2.2) + 1.2;
+  const rim = (size: number) => (1 - under) * size * roll(z, H - 1.75, 1.75);
   if (style === "Cake cone") {
     // Flat-bottomed wafer: waffle grid, a band of flutes, then a plain cup.
     const slope = .15, body = waist + slope * (z - base);
@@ -42,7 +48,7 @@ export function coneRadius(style: Cone, f: ConeFrame, z: number, a: number) {
     const grid = Math.max(rib(n * a + run * .82, .13), rib(n * a - run * .82, .13)) * between(z, 1, flutes, .7);
     const tabs = .8 * smoothstep(Math.abs(((22 * a / tau) % 1 + 1) % 1 - .5), .06, .16) * between(z, flutes + .4, deck - .6, .5);
     const shoulder = smoothstep(z, deck - 2.6, deck + .5);
-    const cup = R + .55 * smoothstep(z, deck, H) + .75 * roll(z, deck + 1.5, 1.5);
+    const cup = lerp(R + .55 * smoothstep(z, deck, H), sleeve, under) + .75 * roll(z, deck + 1.5, 1.5);
     return lerp(body + .85 * grid + tabs, cup, shoulder) + rim(1.55);
   }
   if (style === "Paper cup") {
@@ -59,9 +65,10 @@ export function coneRadius(style: Cone, f: ConeFrame, z: number, a: number) {
   // Rolled cones: a straight taper with one lapped edge winding up the side.
   const sugar = style === "Sugar cone";
   const slope = .36, line = waist + slope * (z - base);
-  const body = Math.min(line, R + .9) - .35 * Math.exp(-(((line - R - .9) / 2) ** 2));
+  const open = Math.min(line, R + .9) - .35 * Math.exp(-(((line - R - .9) / 2) ** 2));
+  const body = lerp(open, Math.min(open, sleeve), under);
   const turn = (((a + 1.15 - .021 * (z - H)) / tau) % 1 + 1) % 1;
-  const lap = 1.05 * (1 - turn) ** 2.2 * smoothstep(turn, 0, .012);
+  const lap = 1.05 * (1 - under) * (1 - turn) ** 2.2 * smoothstep(turn, 0, .012);
   const run = Math.log(Math.max(1.5, body)) / slope;
   const top = H - (sugar ? 5.2 : 2.6);
   let relief: number;
@@ -76,7 +83,7 @@ export function coneRadius(style: Cone, f: ConeFrame, z: number, a: number) {
 }
 
 // Repeatable lattice noise around the vertical axis, for hand-scooped sides.
-function wobble(x: number, y: number, z: number) {
+export function wobble(x: number, y: number, z: number) {
   const hash = (i: number, j: number, k: number) => {
     let n = Math.imul(i, 374761393) ^ Math.imul(j, 668265263) ^ Math.imul(k, 2147483647);
     n = Math.imul(n ^ (n >>> 13), 1274126177);
@@ -144,11 +151,12 @@ function patch(at: (z: number, a: number) => number, a0: number, a1: number, z0:
 
 /* ---------------- faces ---------------- */
 
-type Paint = (key: string, name: string, color: string, ...pieces: Mesh[]) => void;
+export type Paint = (key: string, name: string, color: string, ...pieces: Mesh[]) => void;
 /** Where a feature sits: a point on the skin, how far it turns and leans back. */
-type Skin = (u: number, v: number) => { at: XYZ; yaw: number; tilt: number };
+export type Skin = (u: number, v: number) => { at: XYZ; yaw: number; tilt: number };
 
-function drawFace(face: SculptOptions["face"], c: Design["colors"], paint: Paint, skin: Skin, k: number) {
+export function drawFace(face: SculptOptions["face"], c: Design["colors"], paint: Paint, skin: Skin, k: number,
+  /** Bigger eyes, with the mouth and cheeks raised to sit between them. */ { eye, lift } = { eye: 1, lift: 0 }) {
   if (face === "None") return;
   const on = (u: number, v: number, g: Mesh) => {
     const { at, yaw, tilt } = skin(u * k, v * k);
@@ -168,22 +176,22 @@ function drawFace(face: SculptOptions["face"], c: Design["colors"], paint: Paint
     }
     if (face === "Sleepy") ink.push(stroke([[x - 1.8, .2], [x, -.8], [x + 1.8, .2]], .62));
     else {
-      const r = face === "Excited" ? 2.25 : 1.85;
-      ink.push(on(x, 0, oval(r, 1.3, r * 1.12)));
-      glints.push(on(x - .55, .72, oval(.58, 1.5, .58)));
+      const r = Math.min(face === "Excited" ? 2.25 : 1.85, eye > 1 ? 1.95 : 9) * eye;
+      ink.push(on(x, 0, oval(r, 1.3 * eye, r * (eye > 1 ? 1.04 : 1.12))));
+      glints.push(on(x - .55 * eye, .72 * eye, oval(.58 * eye, 1.5 * eye, .58 * eye)));
       if (face === "Sad" || face === "Grumpy") {
         const inner = face === "Sad" ? 1 : -1;
-        ink.push(stroke([[x - 1.7 * s, 3.3 + .55 * inner], [x, 3.3], [x + 1.7 * s, 3.3 - .55 * inner]], .5));
+        ink.push(stroke([[x - 1.7 * s, 3.3 * eye + .55 * inner], [x, 3.3 * eye], [x + 1.7 * s, 3.3 * eye - .55 * inner]], .5));
       }
     }
-    blush.push(on(x + 3.1 * s, -3, oval(1.75, .95, 1.2)));
+    blush.push(on(x + (3.1 + .5 * lift) * s, -3 + .75 * lift, lift ? oval(1.35, .8, .95) : oval(1.75, .95, 1.2)));
   }
-  if (face === "Shocked") ink.push(on(0, -4.3, oval(1.8, 1.9, 2.3)));
-  else if (face === "Excited") ink.push(on(0, -3.2, oval(1.9, 1.3, 1.8)));
+  if (face === "Shocked") ink.push(on(0, -4.3 + 2 * lift, oval(1.8, 1.9, 2.3)));
+  else if (face === "Excited") ink.push(on(0, -3.2 + lift, oval(1.9, 1.3, 1.8)));
   else {
     const bend = face === "Sad" || face === "Grumpy" ? -1 : 1;
-    ink.push(stroke([-1, -.55, 0, .55, 1].map((t): XY => [2.25 * t, -3.1 + bend * (1.5 * t * t - .75)]), .62));
-    if (face === "Silly") blush.push(on(.4, -4.6, oval(1.15, 1.35, 1.4)));
+    ink.push(stroke([-1, -.55, 0, .55, 1].map((t): XY => [(lift ? 1.85 : 2.25) * t, -3.1 + lift + bend * (1.5 * t * t - .75)]), .62));
+    if (face === "Silly") blush.push(on(.4, -4.6 + lift, oval(1.15, 1.35, 1.4)));
   }
   paint("face", "Face", c.detail, ...ink);
   paint("blush", "Cheeks", c.accent, ...blush);
@@ -202,12 +210,20 @@ const wallSkin = (at: (z: number, a: number) => number, mid: number): Skin => (u
 /* ---------------- toppings ---------------- */
 
 /** Where a topping rests on each shape, seen from above. `stick` is behind the peak. */
-const SPOTS: Record<SculptOptions["scoop"], { seat: XY; sink: number; stick: XY; turn: number; limit: number }> = {
-  "Soft serve": { seat: [-7.4, -6.6], sink: 0, stick: [9.4, 2.4], turn: -1.3, limit: 0 },
-  Twist: { seat: [.6, 0], sink: 5, stick: [7.6, 5], turn: -.9, limit: 0 },
-  Scoop: { seat: [0, 0], sink: 0, stick: [8.5, 7.5], turn: -.55, limit: 0 },
-  "Double scoop": { seat: [.8, 0], sink: 0, stick: [6.8, 5.6], turn: -.55, limit: 26 },
-  Trio: { seat: [0, 1.4], sink: 0, stick: [4.6, 9.4], turn: -.55, limit: 0 },
+interface Spot {
+  seat: XY; sink: number; stick: XY; turn: number;
+  /** Sprinkles land above `limit` and within `spread` of the middle. */
+  limit: number; spread: number;
+  /** Middle of the face across and up, and its size. Piped shapes wear theirs on the cone. */
+  face?: XYZ;
+}
+const SPOTS: Record<string, Spot> = {
+  soft: { seat: [-7.4, -6.6], sink: 0, stick: [9.4, 2.4], turn: -1.3, limit: 0, spread: 18.6 },
+  twist: { seat: [.6, 0], sink: 5, stick: [7.6, 5], turn: -.9, limit: 0, spread: 18.6 },
+  "scoop-over": { seat: [0, 0], sink: 0, stick: [10.5, 9.3], turn: -.55, limit: 12, spread: 24, face: [0, 16.5, 1.2] },
+  "scoop-in": { seat: [0, 0], sink: 0, stick: [8.5, 7.5], turn: -.55, limit: 0, spread: 18.6, face: [0, 14.6, 1] },
+  "double-over": { seat: [.8, 0], sink: 0, stick: [8.4, 6.9], turn: -.55, limit: 28, spread: 18.5, face: [.8, 37, 1] },
+  "double-in": { seat: [.8, 0], sink: 0, stick: [6.8, 5.6], turn: -.55, limit: 17.5, spread: 15, face: [.8, 29.5, .8] },
 };
 
 function sprinkles(count: number, height: (x: number, y: number) => number, clear: (x: number, y: number, z: number) => boolean, low: number, radius: number) {
@@ -245,6 +261,38 @@ function sprinkle(a: XYZ, b: XYZ, r: number) {
   return g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize())).translate(...a);
 }
 
+/* ---------------- fitting ---------------- */
+
+/** Thickness of a chocolate rim hidden under a capping scoop, in mm. */
+const DIP_UNDER = .9;
+type Fit = (x: number, y: number, z: number) => XYZ;
+
+/** Whatever dips into the bore on a full press stays clear of its wall. */
+const insideFit = (reach: number): Fit => (x, y, z) => {
+  const r = Math.hypot(x, y), m = z < reach + .2 && r > 19.9 ? 19.9 / r : 1;
+  return [x * m, y * m, z];
+};
+
+/** Reshape the groove under a capping scoop, whose size is `k` mm per unit,
+ * around this cone. Takes the core's radius and the heights of the skirt's hem
+ * and the groove's ceiling over the foot of the ice cream, all in mm. */
+function overFit(k: number, mm: { core: number; hem: number; ceiling: number }): Fit {
+  const middle = (HOOD.core + HOOD.skirt) / 2;
+  const core = Math.min(mm.core / k, middle - .3), hem = mm.hem / k;
+  const ceiling = Math.max(mm.ceiling / k, HOOD.ceiling);
+  return (x, y, z) => {
+    const r = Math.hypot(x, y);
+    let m = 1;
+    if (r < middle && z < HOOD.ceiling + 3)
+      m = r <= HOOD.core ? core / HOOD.core : lerp(core, middle, (r - HOOD.core) / (middle - HOOD.core)) / r;
+    // The core stands on the button, while the skirt hangs down beside it.
+    const h = z >= HOOD.ceiling ? z + ceiling - HOOD.ceiling
+      : r < middle ? z * ceiling / HOOD.ceiling
+      : lerp(hem, ceiling, (z - HOOD.hem) / (HOOD.ceiling - HOOD.hem));
+    return [x * m, y * m, h];
+  };
+}
+
 /* ---------------- assembly ---------------- */
 
 export interface IceInput {
@@ -254,17 +302,27 @@ export interface IceInput {
 export function sculptIceCream({ id, lid, top, frame, travel, files }: IceInput, d: Design) {
   const { colors: c, sculpt: s } = d;
   const parts: Part[] = [];
-  const k = bounds(lid)!.w / 40;
+  const { radius: wall } = iceShell(id, frame, s);
+  const { H, deck, bore } = frame;
+  const { hem, hood } = frame;
+  const over = id === "icecream" && hem !== undefined && hood !== undefined;
+  // Tops are modelled around a button of radius 20. One that caps the cone is
+  // sized by its skirt, which clears the cone by more than the bore does, so
+  // the button still guides the press.
+  let skirt = 0;
+  if (over) {
+    for (let z = hood; z < H; z += .3) for (let i = 0; i < 180; i++) skirt = Math.max(skirt, wall(z, tau * i / 180));
+    skirt += (s.dippedRim ? DIP_UNDER : 0) + d.fit.skirtGap + .25;
+  }
+  const k = over ? skirt / HOOD.skirt : bounds(lid)!.w / 40;
   const push = (stage: "shell" | "lid"): Paint => (key, name, color, ...pieces) => {
     if (!pieces.length) return;
     const geo = mergeSimple(pieces);
-    // Tops are modelled in units of a 20 unit button. Sink them into it slightly.
+    // Sink the ice cream slightly into the button.
     if (stage === "lid") geo.scale(k, k, k).translate(0, 0, top - .25);
     parts.push({ key: "sculpt-" + key, name, color, geo, stage, print: true });
   };
   const base = push("shell"), button = push("lid");
-  const { radius: wall } = iceShell(id, frame, s);
-  const { H, deck, bore } = frame;
   // Below this height a moving part has to fit inside the bore.
   const reach = (H + (s.dippedRim ? .75 : 0) + travel + .3 - (top - .25)) / k;
 
@@ -283,15 +341,18 @@ export function sculptIceCream({ id, lid, top, frame, travel, files }: IceInput,
   }
   if (s.dippedRim) {
     // Chocolate runs down from the lip and just over its inner edge.
-    const depth = Math.min(8.5, H - deck - 1.5);
-    const low = (a: number) => H - depth * (.62 + .24 * Math.sin(5 * a + .6) + .14 * Math.sin(11 * a + 2));
+    // Under a capping scoop only the ends of the runs show, so all are long.
+    const depth = over ? H - deck - .8 : Math.min(8.5, H - deck - 1.5);
+    const low = (a: number) => H - depth * (over ? .82 + .12 * Math.sin(5 * a + .6) + .06 * Math.sin(11 * a + 2)
+      : .62 + .24 * Math.sin(5 * a + .6) + .14 * Math.sin(11 * a + 2));
     const steps = 18, inner = bore + .45;
     const section: XY[] = Array.from({ length: steps + 5 }, (_, i) => [i, 0]);
     base("rim", "Dipped rim", c.trim, mould(section, 288, (i, _z, a): XY => {
       const z0 = low(a);
       if (i <= steps) {
         const t = i / steps, z = lerp(z0, H - .9, t);
-        const bead = .95 * roll(z, z0 + 1, 1.15) + .72 * smoothstep(t, 0, .12);
+        const bead = over ? .3 * roll(z, z0 + 1, 1.15) + (DIP_UNDER - .3) * smoothstep(t, 0, .12)
+          : .95 * roll(z, z0 + 1, 1.15) + .72 * smoothstep(t, 0, .12);
         return [wall(z, a) + bead * smoothstep(t, 0, .06) - .3 * (1 - smoothstep(t, 0, .06)), z];
       }
       return ([[(wall(H - 1.6, a) + bore) / 2 + .35, H + .7], [inner + .55, H + .55], [inner, H - .25], [bore + .8, z0]] as XY[])[i - steps - 1];
@@ -299,36 +360,34 @@ export function sculptIceCream({ id, lid, top, frame, travel, files }: IceInput,
   }
 
   /* ice cream */
-  const file = files?.[SCOOP_FILES[s.scoop]];
+  const file = files?.[scoopFile(s)];
   if (!file) throw new Error("Could not load the ice cream. Reload the page to retry.");
-  // The collar sits just high enough to clear the rim on a full press, so the
-  // neck under it stretches or shrinks to suit the button and the rim.
-  const collar = s.scoop === "Scoop" || s.scoop === "Double scoop";
-  const lift = collar ? reach - 7.4 : 0;
+  const fit = over ? overFit(k, { core: bounds(lid)!.w / 2 * .985, hem: hem! - top + .25, ceiling: reach * k }) : insideFit(reach);
+  const lift = over ? Math.max(0, reach - HOOD.ceiling) : 0;
   const take = (name: string, source = file) => {
     const g = source[name].clone();
+    if (source !== file) return g;
     const p = g.attributes.position;
-    if (lift && source === file) {
-      for (let i = 0; i < p.count; i++) p.setZ(i, p.getZ(i) + lift * THREE.MathUtils.clamp((p.getZ(i) - .5) / 6.4, 0, 1));
-      g.computeVertexNormals();
-    }
+    for (let i = 0; i < p.count; i++) p.setXYZ(i, ...fit(p.getX(i), p.getY(i), p.getZ(i)));
+    g.computeVertexNormals();
     return g;
   };
   const crown = take("crown"), solids = [crown];
   button("crown", "Ice cream", c.lid, crown);
   if (file.second) { const g = take("second"); solids.push(g); button("second", "Second scoop", c.extra, g); }
-  if (file.third) { const g = take("third"); solids.push(g); button("third", "Third scoop", c.cream, g); }
   if (file.fold && s.twoTone) { const g = take("fold"); solids.push(g); button("fold", "Second flavour", c.extra, g); }
+  // A face sits on the ice cream, or on a chocolate shell covering it.
   const bare = [...solids];
   if (s.sauce !== "None") {
     const g = take(s.sauce === "Dipped" ? "dip" : "drizzle");
     solids.push(g);
+    if (s.sauce === "Dipped") bare.push(g);
     button("sauce", s.sauce === "Dipped" ? "Chocolate shell" : "Sauce", c.trim, g);
   }
 
   /* toppings */
   const height = crownHeight(solids, 0);
-  const spot = SPOTS[s.scoop];
+  const spot = SPOTS[scoopFile(s)];
   const [x, y] = s.topping === "Wafer roll" || s.topping === "Chocolate flake" || s.topping === "Cookie" ? spot.stick : spot.seat;
   const z = height(x, y);
   const seated = x === spot.seat[0] && y === spot.seat[1];
@@ -373,7 +432,7 @@ export function sculptIceCream({ id, lid, top, frame, travel, files }: IceInput,
   }
 
   /* face: on a scoop, or on the cone under piped ice cream */
-  const faceAt = { Scoop: [0, 23.5, 1], "Double scoop": [.8, 38, .8], Trio: [0, 10.4, .62], "Soft serve": null, Twist: null }[s.scoop] as XYZ | null;
+  const faceAt = spot.face;
   if (s.face !== "None") {
     if (faceAt) {
       const [cx, mid, size] = faceAt;
@@ -392,7 +451,7 @@ export function sculptIceCream({ id, lid, top, frame, travel, files }: IceInput,
     const blocked = s.topping === "None" ? 0 : s.topping === "Whip and cherry" ? 8.5 : s.topping === "Cookie" ? 7 : 5.4;
     const clear = (u: number, v: number, w: number) => Math.hypot(u - x, v - y) > blocked
       && !(faceAt && s.face !== "None" && v < 0 && Math.abs(u - faceAt[0]) < 11 * faceAt[2] && w < faceAt[1] + lift + 5.5 * faceAt[2]);
-    const [red, gold] = sprinkles(s.jimmies, height, clear, Math.max(9, spot.limit + lift, reach + 1.2), s.scoop === "Double scoop" ? 15 : 18.6);
+    const [red, gold] = sprinkles(s.jimmies, height, clear, Math.max(9, spot.limit + lift, over ? 0 : reach + 1.2), spot.spread);
     button("sprinkles", "Sprinkles", c.accent, ...red);
     button("sprinkles2", "More sprinkles", c.sprinkle, ...gold);
   }

@@ -51,6 +51,21 @@ function outline(lines: Paths, style: Style, scale: number) {
   return paths;
 }
 
+const PAINT = new Set(["display", "visibility", "opacity", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-opacity",
+  "stroke-width", "stroke-linejoin", "stroke-linecap", "stroke-miterlimit"]);
+
+/** Rewrite style="fill:…" as plain attributes. A strict CSP (MakerLab's) empties
+ * node.style, which would import such pictures in solid black. */
+function inlineStyles(doc: Document) {
+  for (const node of doc.querySelectorAll("[style]")) {
+    for (const rule of node.getAttribute("style")!.split(";")) {
+      const at = rule.indexOf(":"), name = rule.slice(0, at).trim().toLowerCase();
+      if (at > 0 && PAINT.has(name)) node.setAttribute(name, rule.slice(at + 1).replace(/!important/i, "").trim());
+    }
+    node.removeAttribute("style");
+  }
+}
+
 /** Turn user-space clips into sibling shapes so SVGLoader applies the same
  * ancestor transforms to the clipping outline as to the painted object. */
 function prepareClips(doc: Document) {
@@ -90,10 +105,8 @@ export function readSvg(text: string) {
   if (root.localName !== "svg" || doc.querySelector("parsererror")) throw new Error("Couldn’t read this SVG.");
   if (doc.querySelector("image, text, use, mask, filter, pattern, linearGradient, radialGradient, foreignObject, style, svg svg, [stroke-dasharray]") ||
       doc.querySelectorAll("*").length > 2000 || !prepareClips(doc)) return null;
+  inlineStyles(doc);
   for (const node of doc.querySelectorAll('[display="none"], script, metadata, title, desc, clipPath')) node.remove();
-  for (const node of doc.querySelectorAll<SVGElement>("[style]")) {
-    if (node.style?.display === "none") node.remove();
-  }
   text = new XMLSerializer().serializeToString(root);
   const box = root.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
   const [x, y, w, h] = box ?? [0, 0, parseFloat(root.getAttribute("width") ?? ""), parseFloat(root.getAttribute("height") ?? "")];

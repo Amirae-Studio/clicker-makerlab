@@ -13,7 +13,7 @@ export function LogoMark({ className }: { className?: string }) {
 
 export function Logo() {
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
       <LogoMark className="-ml-1 size-9 text-accent" />
       <span className="font-display text-[20px] font-semibold leading-none tracking-tight text-ink">Clicker Labs</span>
     </div>

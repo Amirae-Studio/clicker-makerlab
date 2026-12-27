@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
+import { asset } from "./assets";
 import { prepareRecess } from "./recessedLid";
 import type { SculptFiles } from "./iceCreamModels";
 
@@ -30,7 +31,7 @@ export function loadModels(): Promise<MechModels> {
     const loader = new STLLoader();
     const out = {} as MechModels;
     await Promise.all((Object.keys(FILES) as (keyof typeof FILES)[]).map(async (k) => {
-      const response = await fetch(FILES[k]);
+      const response = await fetch(asset(FILES[k]));
       if (!response.ok) throw new Error(`Could not load ${FILES[k]}`);
       const g = loader.parse(await response.arrayBuffer());
       g.computeBoundingBox();

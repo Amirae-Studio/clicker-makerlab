@@ -4,10 +4,10 @@ import * as THREE from "three";
 import type { Part } from "./build";
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const hex6 = (c: string) => c.replace("#", "").slice(0, 6).padEnd(6, "0").toUpperCase();
+export const hex6 = (c: string) => c.replace("#", "").slice(0, 6).padEnd(6, "0").toUpperCase();
 const IDENT = "1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1";
 const BBS = "01.10.00.00";
-const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributors (https://github.com/jdecked/twemoji), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).";
+export const TWEMOJI_CREDIT = "3D adaptation of Twemoji by Twitter and other contributors (https://github.com/jdecked/twemoji), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).";
 
 interface Group { name: string; parts: Part[]; flip?: boolean }
 
@@ -34,7 +34,7 @@ export function filamentColors(groups: Group[]) {
 /** 180° about X: the top's flat picture face goes onto the bed, the wall and plug point up. */
 const FLIP = new THREE.Matrix4().makeRotationX(Math.PI);
 
-function weld(geo: THREE.BufferGeometry, M: THREE.Matrix4) {
+export function weld(geo: THREE.BufferGeometry, M: THREE.Matrix4) {
   const g = geo.index ? geo.toNonIndexed() : geo;
   const pos = g.attributes.position, v = new THREE.Vector3(), map = new Map<string, number>();
   const verts: number[] = [], idx: number[] = [], tris: number[] = [];
@@ -51,7 +51,7 @@ function weld(geo: THREE.BufferGeometry, M: THREE.Matrix4) {
 }
 
 /** Pack the groups on the bed side by side, each resting at z = 0. */
-function layout(groups: Group[], bedW: number, bedD: number) {
+export function layout(groups: Group[], bedW: number, bedD: number) {
   const GAP = 10;
   const items = groups.map((g) => {
     const R = g.flip ? FLIP : new THREE.Matrix4();
@@ -155,6 +155,19 @@ export async function exportStlZip(parts: Part[], twemoji = false): Promise<Blob
     zip.file(`${g.name.toLowerCase().replace(/\s+/g, "-")}.stl`, buf);
   }
   return zip.generateAsync({ type: "blob" });
+}
+
+/** MakerLab can't hand over a bare JSON file, so a saved project travels in a zip there. */
+export async function zipProject(json: string, name: string) {
+  return new JSZip().file(`${name}.makerlab.json`, json).generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+}
+
+/** The text of a saved project, straight from Save or inside its zip. */
+export async function readProjectFile(file: File) {
+  if (!/\.zip$/i.test(file.name)) return file.text();
+  const entry = (await JSZip.loadAsync(file)).file(/\.json$/i).find((f) => !f.name.startsWith("__MACOSX/"));
+  if (!entry) throw new Error("No project in this zip");
+  return entry.async("text");
 }
 
 export function download(blob: Blob, name: string) {
