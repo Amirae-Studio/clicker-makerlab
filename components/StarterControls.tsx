@@ -1,4 +1,5 @@
 "use client";
+import { Shuffle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { applyChoice, bunColors, isChosen, pictureName, STARTER_MODELS } from "@/lib/starterModels";
 import {
@@ -7,14 +8,16 @@ import {
   EXPRESSIONS, FLOWERS, FLOWER_COLORS, FLOWER_LEAVES, GLAZES, ICE_FLAVOURS, JAMS, PLANTS, POTS, SAUCES, SAUCE_COLORS, SCOOPS, STEMS, TOPPINGS, bakeMacaron,
   biscuitInk, cactusPreset, flowerPreset, isFlower, isPlant, surpriseMacaron, type Cactus, type SculptOptions, type Starter,
 } from "@/lib/starters";
+import { gardenArt, nightTop, PORCELAIN, ROASTS, CHOCOLATES, FOAM, type Drink } from "@/lib/drinks";
 import type { Design } from "@/lib/types";
 import type { SetD } from "./panels";
-import { Label, ModelTile, Slider, Swatches, TileGrid, Toggle, cx } from "./ui";
+import { Btn, Label, ModelTile, Segmented, Slider, Swatches, TileGrid, Toggle, cx } from "./ui";
 
 type Palette = Partial<Record<keyof Design["colors"], string>>;
 const plant = { shell: "Pot", lid: "Soil", leaf: "Leaves" };
 const bloom = { ...plant, leaf: "Stem and leaves", accent: "Petals", trim: "Vase rim" };
 const cactus = { ...plant, leaf: "Cactus", accent: "Petals", cream: "Spines" };
+const mug = { leaf: "Flower centres", sprinkle: "Sculpt colour", shell: "Glaze", trim: "Rim and saucer trim", extra: "Saucer", accent: "Decoration" };
 export const starterColours: Partial<Record<Starter, Palette>> = {
   tulip: { ...bloom, cream: "Flower centre" }, rose: bloom, cactus: { ...cactus, lid: "Soil or sand", extra: "Flower centre" },
   pricklypear: { ...cactus, cream: "Dots and centre" },
@@ -30,6 +33,8 @@ export const starterColours: Partial<Record<Starter, Palette>> = {
   axolotl: { shell: "Body", lid: "Head", trim: "Gills and freckles", accent: "Fronds and cheeks", detail: "Face", cream: "Highlights", extra: "Name" },
   ghost: { shell: "Base", lid: "Ghost", trim: "Hat and stem", cream: "Pumpkin and ribbon", detail: "Face", accent: "Cheeks", extra: "Buckle and stars" },
   paw: { shell: "Fur", lid: "Main pad", accent: "Toe beans", cream: "Claws" },
+  latte: { ...mug, lid: "Coffee", cream: "Milk foam", detail: "Beans, face or stripes" },
+  cocoa: { ...mug, lid: "Hot chocolate", cream: "Whipped cream", detail: "Topping", wafer: "Marshmallows and icing" },
   cupcake: { shell: "Wrapper", lid: "Cake", cream: "Frosting", extra: "Second frosting", accent: "Fruit or candy", leaf: "Leaves or stem",
     wafer: "Cookie", trim: "Chocolate", detail: "Sprinkles or pearls", sprinkle: "Second sugar colour, stars, stripes or seeds" },
   macaron: { shell: "Lower biscuit", lid: "Upper biscuit", cream: "Filling and some sprinkles", extra: "Jam and berries", trim: "Drizzle and whipped cream", wafer: "Nuts, cocoa or gold leaf", accent: "Cherry, sprinkles and cheeks", sprinkle: "More sprinkles", leaf: "Cherry stalk", detail: "Face" },
@@ -79,6 +84,30 @@ function CactusPresets({ selected, playful, choose }: {
         return <ModelTile key={v} image={preset.image} label={preset.name} active={selected === v && playful === showPlayful} onClick={() => choose(preset)} />;
       })}
     </TileGrid>
+  </>;
+}
+
+function DrinkMenu({ id, d, set, models }: {
+  id: Drink; d: Design; set: SetD; models: (key: string) => ReactNode;
+}) {
+  const sets = STARTER_MODELS[id]!;
+  const [collection, select] = useState<"classics" | "menu">(() =>
+    Object.keys(sets.menu.items).some(v => isChosen(d, sets.menu, v)) ? "menu" : "classics");
+  const surprise = () => {
+    const group = sets[collection];
+    const choice = pick(Object.keys(group.items).filter(v => !isChosen(d, group, v)));
+    set(prev => applyChoice(prev, group.items[choice]));
+  };
+  return <>
+    <div className="flex items-center gap-2">
+      <div className="flex-1">
+        <Segmented value={collection} onChange={select} options={[
+          { id: "classics", label: "Classics" }, { id: "menu", label: id === "latte" ? "Garden" : "Night sky" },
+        ]} />
+      </div>
+      <Btn onClick={surprise} title="Surprise me"><Shuffle className="size-3.5" /><span className="sr-only">Surprise me</span></Btn>
+    </div>
+    {models(collection)}
   </>;
 }
 
@@ -320,6 +349,59 @@ export function starterOptions(d: Design, set: SetD): StarterOptions {
       </> },
       { title: "Main pad", body: models("pad") },
     ] };
+    case "latte":
+    case "cocoa": {
+      const coffee = id === "latte";
+      return {
+        looks: { title: "Menu", body: <DrinkMenu id={id} d={d} set={set} models={models} /> },
+        parts: [
+          coffee ? { title: "Latte art", body: <>
+            {models("art")}
+            <Toggle label="Foam bubbles" checked={s.crema} onChange={crema => update({ crema })} />
+            {tint("Coffee", ROASTS, "lid")}
+            {(s.latteArt !== "Plain" || s.crema) && tint("Milk foam", FOAM, "cream")}
+            {["Dusting", "Lattice"].includes(s.latteArt) && tint(s.latteArt === "Dusting" ? "Dusting" : "Drizzle", CHOCOLATES, "detail")}
+            {gardenArt(s.latteArt) && tint("Sculpt colour", PORCELAIN, "sprinkle")}
+            {["Beans", "Bear", "Panda", "Daisy", "Honeybee"].includes(s.latteArt) && tint(s.latteArt === "Beans" ? "Beans" : "Face and details", CHOCOLATES, "detail")}
+          </> } : { title: "Toppings", body: <>
+            {models("topper")}
+            <Toggle label="Whipped cream" checked={s.whip} onChange={whip => update({ whip })} />
+            <Slider label="Marshmallows" min={0} max={14} step={1} def={4} value={s.mallows} onChange={mallows => update({ mallows })} />
+            {tint("Hot chocolate", CHOCOLATES, "lid")}
+            {(s.whip || nightTop(s.cocoaTopper)) && tint(nightTop(s.cocoaTopper) ? "Foam and details" : "Whipped cream", FOAM, "cream")}
+            {nightTop(s.cocoaTopper) && tint("Sculpt colour", PORCELAIN, "sprinkle")}
+            {!["None", "Mushrooms", "Planet", "Galaxy"].includes(s.cocoaTopper) && tint(nightTop(s.cocoaTopper) ? "Face" : "Topping colour", CHOCOLATES, "detail")}
+            {(s.mallows > 0 || ["Gingerbread", "Wafer", "Choc & wafer"].includes(s.cocoaTopper)) && tint("Marshmallows and icing", FOAM, "wafer")}
+          </> },
+          { title: "Cup and saucer", body: <>
+            {models("cup")}
+            {tint("Glaze", PORCELAIN, "shell", withLoop)}
+            <Toggle label="Built-in saucer" checked={s.saucer} onChange={saucer => update({ saucer })} />
+            {s.saucer && <>
+              <Toggle label="Scalloped edge" checked={s.scallops} onChange={scallops => update({ scallops })} />
+              {tint("Saucer", PORCELAIN, "extra")}
+            </>}
+          </> },
+          { title: "Handle", body: <>
+            {models("handle")}
+            {s.handle !== "None" && <>
+              <Slider label="Reach" unit="%" min={80} max={125} step={5} def={100} value={s.handleReach} onChange={handleReach => update({ handleReach })} />
+              <Slider label="Grip width" unit="%" min={80} max={130} step={5} def={100} value={s.handleWidth} onChange={handleWidth => update({ handleWidth })} />
+              <Toggle label="Handle on left" checked={s.leftHanded} onChange={leftHanded => update({ leftHanded })} />
+              <Toggle label="Use trim colour" checked={s.handleTrim} onChange={handleTrim => update({ handleTrim })} />
+              {s.handleTrim && tint("Trim colour", PORCELAIN, "trim")}
+            </>}
+          </> },
+          { title: "Decoration", body: <>
+            {models("pattern")}
+            {s.mugPattern !== "Plain" && tint("Decoration colour", PORCELAIN, "accent")}
+            {s.mugPattern === "Daisies" && tint("Flower centres", PORCELAIN, "leaf")}
+            <Toggle label="Coloured rim" checked={s.rim} onChange={rim => update({ rim })} />
+            {s.rim && tint(s.saucer ? "Rim and saucer trim" : "Rim", PORCELAIN, "trim")}
+          </> },
+        ],
+      };
+    }
     case "cupcake": return {
       looks: { title: "Flavours", body: models("flavour") },
       surprise: () => {

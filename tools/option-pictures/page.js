@@ -9,7 +9,7 @@ renderer.localClippingEnabled = true;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
 /** The gallery thumbnails' lights, seen from the direction the picture asks for. */
-function draw({ dir, parts, cut, frame, close }) {
+function draw({ dir, parts, cut, frame, close }, aspect) {
   const scene = new THREE.Scene(), group = new THREE.Group();
   group.quaternion.setFromRotationMatrix(facing(dir));
   const plane = cut === undefined ? null : new THREE.Plane(new THREE.Vector3(0, 1, 0), -cut);
@@ -31,7 +31,7 @@ function draw({ dir, parts, cut, frame, close }) {
   group.position.set(-centre.x, -centre.y, -box.getCenter(new THREE.Vector3()).z);
   group.updateMatrixWorld();
   plane?.applyMatrix4(group.matrixWorld);
-  const h = Math.max(size.y, size.x * H / W) * (close ? .62 : .53), w = h * W / H;
+  const h = Math.max(size.y, size.x / aspect) * (close ? .62 : .53), w = h * W / H;
   const view = new THREE.OrthographicCamera(-w, w, h, -h, .01, far * 3);
   view.position.z = far * 2;
   const key = new THREE.DirectionalLight(0xfff8ee, 2.6);
@@ -60,9 +60,9 @@ async function load(name) {
 }
 
 for (const name of await (await fetch("/pictures.json")).json()) {
-  draw(await load(name));
   // Shrink it for smooth edges and a small file.
   const gallery = name.startsWith("gallery-");
+  draw(await load(name), gallery ? 480 / 400 : W / H);
   const w = gallery ? 480 : name.includes("/") ? 240 : W;
   const small = Object.assign(document.createElement("canvas"), { width: w, height: gallery ? 400 : w * H / W });
   const ctx = small.getContext("2d");

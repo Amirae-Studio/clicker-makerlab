@@ -17,7 +17,7 @@ const { loadModels } = await import("../lib/models.ts");
 const { parseCherryMx } = await import("../lib/cherryMx.ts");
 const { checkFit } = await import("../lib/fitCheck.ts");
 const { export3mf, exportStlZip } = await import("../lib/export3mf.ts");
-const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
+const { DEFAULT_DESIGN, MAX_COVER_ROWS, migrateDesign, starterDesign } = await import("../lib/types.ts");
 
 const ids = Object.keys(WALL_PATTERNS);
 const params = { sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1 };
@@ -71,7 +71,7 @@ function wallRows(g) {
 }
 
 test("the new patterns sit in the Wall list with the existing ones", () => {
-  assert.equal(ids.length, 11);
+  assert.equal(ids.length, 23);
   assert.deepEqual(TEXTURES.slice(0, 12).map((t) => t.id),
     ["smooth", "fluted", "scallop", "swirl", "rings", "knurl", "bubbles", "bricks", "quilt", "zigzag", "waves", "pleats"]);
   assert.deepEqual(TEXTURES.slice(12).map((t) => t.id), [...ids, "custom"]);
@@ -175,6 +175,62 @@ test("a pattern swells up gently beside a crease, across the seam too", () => {
   assert.ok(Math.abs(room[1] - room[39]) < 1e-5);
 });
 
+/* ---------- linings ---------- */
+const disc = Object.assign((u, v) => (Math.hypot(u - 0.5, v - 0.5) < 0.4 ? 1 : 0), { aspect: 1 });
+/** How far a point stands out from a 42 mm coin. */
+const reach = ([x, y]) => Math.hypot(x, y) - 21;
+
+test("a lining keeps to its edge and leaves the rest of the wall plain", () => {
+  for (const { id } of TEXTURES.slice(1)) for (const at of ["top", "bottom"]) for (const scatter of id === "custom" ? [null, { amount: 1, spin: 180, sizeMix: 0.3, seed: 2 }] : [null]) {
+    const label = `${id} ${at}${scatter ? " scattered" : ""}`;
+    const { body } = shell(shapes.round, id, { lining: { at, rows: 1 }, tile: disc, scatter });
+    closed(body, label);
+    const rows = wallRows(body), up = WALL_PATTERNS[id]?.up ?? (id === "custom" ? 1 : 0.9);
+    // The repeat is stretched a little to fit around the coin.
+    const tall = (WALL_PATTERNS[id]?.size ?? 4) * up * 1.12 + SOFT + 0.5;
+    const near = (z) => (at === "top" ? H - z : z) <= tall;
+    assert.ok(Math.max(...rows.filter((r) => near(r[0][2])).flat().map(reach)) > 0.35, `${label} shows on its edge`);
+    assert.ok(Math.max(...rows.filter((r) => !near(r[0][2])).flat().map(reach)) < 0.01, `${label} spills onto the plain wall`);
+  }
+});
+
+test("more rows make a taller lining, up to the whole wall", () => {
+  const covered = (rows) => {
+    const zs = wallRows(shell(shapes.round, "honeycomb", { lining: { at: "bottom", rows } }).body).filter((r) => r.some((p) => reach(p) > 0.3)).map((r) => r[0][2]);
+    return zs.at(-1) - zs[0];
+  };
+  assert.ok(covered(2) > covered(1) * 1.7);
+  assert.equal(covered(40), covered(3), "rows that don't fit are left out");
+  assert.ok(covered(40) < H);
+});
+
+for (const name of ["square", "star", "moon"]) test(`lined ${name} shells are closed and never cross themselves`, () => {
+  const outline = shapes[name];
+  for (const id of ids) for (const at of ["top", "bottom"]) for (const o of [{}, { depth: 2, soft: 1.5, softBottom: 5 }]) {
+    const label = `${id} ${name} ${at} ${JSON.stringify(o)}`, { body } = shell(outline, id, { lining: { at, rows: 1 }, ...o });
+    closed(body, label);
+    for (const row of wallRows(body).filter((_, k) => k % 9 === 0)) {
+      const ring = [row.map(([x, y]) => ({ X: Math.round(x * 1000), Y: Math.round(y * 1000) }))];
+      assert.ok(Math.abs(area(offset(ring, 0)) - area(ring)) < 0.02, `${label} folds at ${row[0][2]}`);
+    }
+  }
+});
+
+test("the underside of a top lining stays at 45 degrees or gentler", () => {
+  for (const { id } of TEXTURES.slice(1)) {
+    if (id === "custom" || id === "bubbles" || id === "bricks") continue; // these have steep sides on a full wall too
+    const rows = wallRows(shell(shapes.round, id, { depth: 1.4, lining: { at: "top", rows: 1 } }).body);
+    let worst = 0;
+    // Only the free edge: ribs and rings keep their own slopes higher up.
+    const start = rows.findIndex((r) => r.some((p) => p[2] > SOFT && reach(p) > 0.01));
+    for (let k = start; k < rows.length && rows[k][0][2] < rows[start][0][2] + 0.5; k++) for (let i = 0; i < rows[k].length; i++) {
+      const dz = rows[k][i][2] - rows[k - 1][i][2];
+      if (dz >= 0.05) worst = Math.max(worst, (reach(rows[k][i]) - reach(rows[k - 1][i])) / dz);
+    }
+    assert.ok(worst <= MAX_OVERHANG + 0.03, `${id} leans out ${worst}`);
+  }
+});
+
 /* ---------- whole clickers ---------- */
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async (file) => new Response(readFileSync("public" + file));
@@ -207,6 +263,21 @@ test("patterned clickers pass the fit check on round, picture and starter shapes
   }
 });
 
+test("lined clickers pass the fit check, with and without a loop", () => {
+  for (const id of ids) for (const cover of ["top", "bottom"]) {
+    const coin = patterned(id), ghost = patterned(id, starterDesign("ghost"));
+    coin.shape.id = "circle";
+    coin.charm.on = true;
+    for (const [name, d] of [["coin", coin], ["ghost", ghost]]) {
+      Object.assign(d.shell, { cover, coverRows: 1 });
+      const m = build(d);
+      assert.deepEqual(m.warnings, [], `${id} ${cover} ${name}`);
+      assert.deepEqual(checkFit(m, mx), [], `${id} ${cover} ${name}`);
+      closed(m.parts.find((p) => p.key === "shell").geo, `${id} ${cover} ${name}`);
+    }
+  }
+});
+
 test("patterned shells export to 3MF and STL as closed meshes", async () => {
   for (const id of ids) {
     const m = build(patterned(id), clover);
@@ -233,6 +304,15 @@ test("patterned shells export to 3MF and STL as closed meshes", async () => {
 
 test("saved projects keep their pattern", () => {
   for (const id of ids) assert.equal(migrateDesign(JSON.parse(JSON.stringify(patterned(id)))).shell.texture, id);
+  const lined = patterned("vine");
+  Object.assign(lined.shell, { cover: "top", coverRows: 3 });
+  assert.deepEqual(migrateDesign(JSON.parse(JSON.stringify(lined))).shell, lined.shell);
+  // Projects from before linings cover the whole wall, and odd values are put right.
+  delete lined.shell.cover; delete lined.shell.coverRows;
+  const { cover, coverRows } = migrateDesign(lined).shell;
+  assert.deepEqual([cover, coverRows], ["full", 1]);
+  const odd = migrateDesign({ shell: { ...DEFAULT_DESIGN.shell, cover: "side", coverRows: 99 } }).shell;
+  assert.deepEqual([odd.cover, odd.coverRows], ["full", MAX_COVER_ROWS]);
   const old = structuredClone(DEFAULT_DESIGN);
   Object.assign(old.shell, { texture: "bubbles", period: 4 });
   assert.deepEqual(migrateDesign(JSON.parse(JSON.stringify(old))).shell, old.shell);

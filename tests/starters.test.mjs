@@ -6,6 +6,7 @@ import { BufferGeometry, Float32BufferAttribute } from "three";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import "tsx";
 
+const { CLASSIC_COFFEE, CLASSIC_COCOA, COFFEE_MENU, COCOA_MENU, CUPS, HANDLES, pourDrink } = await import("../lib/drinks.ts");
 const { buildModel } = await import("../lib/build.ts");
 const { area, bounds, offset, subtract, inside, sliceMesh, intersect } = await import("../lib/geom.ts");
 const { loadModels } = await import("../lib/models.ts");
@@ -189,9 +190,10 @@ test("both download formats keep the sculpt upright, and legacy projects retain 
   assert.ok(Math.max(...z) > 30);
 });
 
-function variant(id, options) {
+function variant(id, options, colors) {
   const d = starterDesign(id);
   Object.assign(d.sculpt, options);
+  Object.assign(d.colors, colors);
   const saved = migrateDesign(JSON.parse(JSON.stringify(d)));
   assert.deepEqual(saved.sculpt, d.sculpt);
   const m = build(saved);
@@ -208,6 +210,41 @@ function variant(id, options) {
     }
   }
   return { m, part };
+}
+
+for (const [id, menu] of [["latte", { ...CLASSIC_COFFEE, ...COFFEE_MENU }], ["cocoa", { ...CLASSIC_COCOA, ...COCOA_MENU }]]) {
+  for (const [name, recipe] of Object.entries(menu)) {
+    test(id + " / " + name + " keeps the cup stationary and the decorations clear of the socket", () => {
+      const { sculpt, colors } = pourDrink(recipe);
+      const { m, part } = variant(id, sculpt, colors);
+      assert.ok(filamentColors(printGroups(m.parts)).length <= 4);
+      const motif = {
+        Heart: "foam", Rosetta: "foam", Tulip: "foam", Crema: "pool", Dusting: "dusting", Lattice: "lattice", Beans: "beans", Plain: "crown",
+        None: "crown", Chocolate: "chocolate", Cinnamon: "cinnamon", Shavings: "flakes", Chips: "flakes", Swirl: "syrup", Wafer: "wafer",
+        Daisy: "petals", Honeybee: "bee", Seedling: "sprout", Fern: "fern", Lotus: "lotus", Hills: "hills",
+        Moon: "moon", Star: "star", Planet: "planet", Galaxy: "spiral", UFO: "ship", Mushrooms: "spots",
+      }[id === "latte" ? sculpt.latteArt : sculpt.cocoaTopper];
+      assert.equal(part(motif).stage, "lid");
+      if (sculpt.saucer) assert.equal(part("saucer").stage, "shell");
+      if (sculpt.mugPattern === "Stripes") assert.equal(part("pinstripes").stage, "shell");
+      if (sculpt.mugPattern === "Orbit") assert.equal(part("trail").stage, "shell");
+      if (sculpt.mugPattern === "Daisies") assert.equal(part("flowers").stage, "shell");
+      assert.equal(part("handle").stage, "shell");
+      assert.equal(!!part("saucer"), sculpt.saucer);
+      assert.equal(!!part("rim"), sculpt.rim);
+      assert.equal(!!part("whip"), sculpt.whip);
+      assert.equal(!!part("mallows"), sculpt.mallows > 0);
+      assert.equal(!!part("drips"), sculpt.mugPattern === "Drips");
+      assert.equal(!!part("wafer"), /wafer/i.test(sculpt.cocoaTopper));
+      assert.equal(!!part("chocolate"), sculpt.cocoaTopper.includes("Choc"));
+      const [shell, button] = printGroups(m.parts);
+      assert.ok(shell.parts.includes(part("handle")));
+      assert.ok(button.parts.includes(part("crown")));
+      for (const p of button.parts.filter(p => p.key.startsWith("sculpt-"))) {
+        assert.ok(p.geo.boundingBox.min.z >= m.dims.lidZ + m.dims.lidT - .4, p.key);
+      }
+    });
+  }
 }
 
 test("cupcake presets keep their toppings on the moving part and clear the wrapper", () => {
@@ -307,6 +344,28 @@ test("overhanging cap details clear the stationary rim at maximum press", () => 
     const { m, part } = variant(id, {});
     const high = Math.max(...m.parts.filter(p => p.stage === "shell").map(p => p.geo.boundingBox.max.z));
     for (const name of names) assert.ok(part(name).geo.boundingBox.min.z - m.dims.travel > high, name);
+  }
+});
+
+test("Blender grips attach at both ends on every cup profile", () => {
+  for (const [i, cup] of CUPS.entries()) {
+    const d = starterDesign("latte");
+    const handle = HANDLES[i % (HANDLES.length - 1)];
+    Object.assign(d.sculpt, { cup, handle, handleTrim: true, leftHanded: !!(i % 2),
+      handleWidth: i % 2 ? 80 : 130, handleReach: i % 2 ? 125 : 80 });
+    const m = build(d);
+    const grip = m.parts.find(p => p.key === "sculpt-handle");
+    const body = m.parts.find(p => p.key === "shell");
+    assert.equal(grip.color, d.colors.trim);
+    checkEdges(grip);
+    const h = m.dims.shellH;
+    // sliceMesh counts strict crossings. Cut either side of the central
+    // row of vertices, which can lie exactly on the 9.25 mm plane.
+    const low = Math.max(.245 * h, Math.min(9.25, .32 * h));
+    for (const z of [low - .29, low + .42, .795 * h - .29, .795 * h + .42]) {
+      const contact = intersect(sliceMesh(body.geo, z), sliceMesh(grip.geo, z));
+      assert.ok(area(contact) > 1, cup + " / " + handle + " join at " + z);
+    }
   }
 });
 

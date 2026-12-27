@@ -310,3 +310,28 @@ test("resizing a rotated edge picture keeps the pocket aligned and the standard 
   assert.equal(guided.dims.lidT, DEFAULT_DESIGN.relief.lid);
   assert.equal(printGroups(guided.parts)[1].flip, true);
 });
+
+test("drink garnishes clear the switch and mug at small and large sizes", () => {
+  for (const id of ["latte", "cocoa"]) for (const size of [28, 90]) {
+    const d = starterDesign(id);
+    d.shape.size = size;
+    d.charm.on = true;
+    Object.assign(d.sculpt, {
+      cup: size === 28 ? "Teacup" : "Round", saucer: true, rim: true,
+      latteArt: "Panda", cocoaTopper: "Choc & wafer", mallows: 14,
+    });
+    const m = build(d);
+    assert.deepEqual(m.warnings, []);
+    assert.deepEqual(checkFit(m, mx), []);
+  }
+});
+
+test("raised daisies stay outside the moving drink even on a thin shell", () => {
+  for (const cup of ["Classic", "Teacup", "Petal", "Orb"]) {
+    const d = starterDesign("latte");
+    Object.assign(d.sculpt, { cup, mugPattern: "Daisies" });
+    d.shell.wall = 1.2;
+    d.fit.skirtGap = .2;
+    assert.deepEqual(checkFit(build(d), mx), [], cup);
+  }
+});

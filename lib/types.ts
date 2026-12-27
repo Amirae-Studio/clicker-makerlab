@@ -1,3 +1,4 @@
+import { CLASSIC_COCOA, CLASSIC_COFFEE, isDrink, pourDrink } from "./drinks";
 import { CUPCAKES, bakeCupcake, FLOWER_POTS, FLOWERS, flowerPreset, isFlower, CACTI, CACTUS_FLOWERS, CACTUS_POTS, cactusPreset, isPlant, POTS, PLANTS, GLAZES, BURGERS, COLLECTIBLES, CREAM_COLORS, DRIZZLE_COLORS, ICE_CREAMS, JAMS, isBurger, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, SCOOPS, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
@@ -79,6 +80,8 @@ export interface Design {
     /** rounding of the shell's top and bottom edge (mm) */
     soft: number; softBottom: number;
     fill: boolean;
+    /** put the pattern on the whole wall, or only this many rows of it along one edge */
+    cover: "full" | "top" | "bottom"; coverRows: number;
     /** custom pattern tile (data URL) used when texture = "custom" */
     /** mesh detail for wall patterns, 1 (light) .. 5 (finest) */
     detail: number;
@@ -101,12 +104,15 @@ export interface Design {
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
 
+/** The most rows a lining along the top or bottom edge can have. */
+export const MAX_COVER_ROWS = 6;
+
 export const DEFAULT_DESIGN: Design = {
   starter: null, sculpt: DEFAULT_SCULPT,
   shape: { id: "traced", size: 42, lock: false, border: 1.2, smooth: 2, sides: 6, points: 5, pinch: 0.55, round: 0.4, stretch: 1, seed: 1, artScale: 1, artX: 0, artY: 0, artRot: 0 },
   texts: [],
   shell: {
-    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, fill: false, detail: 2,
+    texture: "smooth", depth: 0.8, period: 4, twist: 1, wall: 2.2, extra: 0, soft: 0.8, softBottom: 0.8, fill: false, detail: 2, cover: "full", coverRows: 1,
     custom: { src: "", kind: "word", word: "♥", font: "Fredoka", invert: false, rows: 0, scatter: false, amount: 0.5, spin: 180, sizeMix: 0.3, seed: 1, gap: 0, offset: 0, shift: "cols" },
   },
   colors: { extra: "#ffc651", shell: "#fdfcf8", lid: "#fdfcf8", charm: "#fbbf24", cap: "#fdfcf8", stem: "#fdfcf8", plate: "auto", detail: "#302132", accent: "#ff8093", cream: "#fffaf1", trim: "#bd5a25", wafer: "#e5b063", leaf: "#5a9a46", sprinkle: "#ffd43b" },
@@ -172,6 +178,7 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.jimmies = Math.round(Math.max(0, Math.min(60, d.sculpt.jimmies)));
   d.sculpt.seeds = Math.round(Math.max(0, Math.min(48, d.sculpt.seeds)));
   d.sculpt.lean = Math.max(0, Math.min(16, d.sculpt.lean));
+  d.sculpt.mallows = Math.round(Math.max(0, Math.min(14, d.sculpt.mallows)));
   d.sculpt.icingHeight = Math.max(70, Math.min(135, d.sculpt.icingHeight));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(60, d.sculpt.sprinkles)));
   // A macaron used to have sprinkles only, and no choice of topping.
@@ -179,6 +186,8 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   // The three-scoop shape is gone. Its projects open with a single scoop.
   if (!SCOOPS.includes(d.sculpt.scoop)) d.sculpt.scoop = "Scoop";
   d.shell = { ...d.shell, custom: { ...DEFAULT_DESIGN.shell.custom, ...(d.shell.custom ?? {}) } };
+  if (!["full", "top", "bottom"].includes(d.shell.cover)) d.shell.cover = "full";
+  d.shell.coverRows = Math.round(Math.max(1, Math.min(MAX_COVER_ROWS, d.shell.coverRows))) || 1;
   d.colors = { ...d.colors };
   // Older projects can still carry the accent band and cover skirt, which are gone.
   // A skirted button stood above its shell, so it opens as the raised type.
@@ -202,13 +211,14 @@ export const STARTER_GAP = .4;
 export const starterFit = (id: Starter) => id === "burger" || id === "macaron" ? { skirtGap: .3, travel: 4.2 } : { skirtGap: STARTER_GAP, travel: DEFAULT_DESIGN.fit.travel };
 
 export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
-  const preset = id === "cupcake" ? bakeCupcake(CUPCAKES["Cherry swirl"]) : id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id) : null;
+  const preset = isDrink(id) ? pourDrink(id === "latte" ? CLASSIC_COFFEE["House latte"] : CLASSIC_COCOA["House cocoa"])
+    : id === "cupcake" ? bakeCupcake(CUPCAKES["Cherry swirl"]) : id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id) : null;
   const plant = isPlant(id) ? PLANTS[id] : null;
   const { size, shell, lid } = STARTERS[id];
   const d = DEFAULT_DESIGN;
-  const wall = id === "cupcake" ? 4.3 : isFlower(id) ? 2.5 : plant ? 4.1 : id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
+  const wall = id === "cupcake" ? 4.3 : isFlower(id) ? 2.5 : plant ? 4.1 : isDrink(id) ? 3.2 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
   const character = isCollectible(id) ? COLLECTIBLES[id] : isIceCream(id) ? ICE_CREAMS[id] : isBurger(id) ? BURGERS[id] : null;
-  const loop = !plant && !["cupcake", "latte", "panic", "mushroom", "cat"].includes(id);
+  const loop = !plant && !["cupcake", "latte", "cocoa", "panic", "mushroom", "cat"].includes(id);
   return {
     ...d, starter: id, bed: current.bed,
     sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "",
@@ -230,10 +240,10 @@ export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
       ...(id === "mushroom" && { cream: "#fff9dc", trim: "#ffc338" }),
       ...(id === "tree" && { detail: "#ffcb36", accent: "#f64247" }),
     },
-    shell: { ...d.shell, wall, extra: isFlower(id) ? 7 : plant ? 3 : id === "capybara" ? 6 : 0, soft: id === "cupcake" ? .65 : id === "latte" ? 2.3 : 1.35,
-      softBottom: id === "cupcake" ? .8 : id === "turtle" ? 2 : id === "latte" ? 3 : id === "macaron" ? .4 : id === "egg" || id === "paw" ? 4 : 1.6 },
+    shell: { ...d.shell, wall, extra: isFlower(id) ? 7 : plant ? 3 : id === "capybara" ? 6 : 0, soft: id === "cupcake" ? .65 : isDrink(id) ? 1.6 : 1.35,
+      softBottom: isDrink(id) ? 2.4 : id === "cupcake" ? .8 : id === "turtle" ? 2 : id === "macaron" ? .4 : id === "egg" || id === "paw" ? 4 : 1.6 },
     charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "icecream" ? 165 : 90,
       ring: 4.4, lift: id === "icecream" ? 1 : id === "melted" ? .5 : character || id === "macaron" ? .65 : 1 },
-    fit: { ...d.fit, mxClearance: !!plant || !!character || id === "cupcake" || id === "macaron", guide: false, ...starterFit(id) },
+    fit: { ...d.fit, mxClearance: !!plant || !!character || isDrink(id) || id === "cupcake" || id === "macaron", guide: false, ...starterFit(id) },
   };
 }

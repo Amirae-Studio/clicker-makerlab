@@ -5,8 +5,9 @@ import type { Design } from "./types";
 import { collectibleProfile, sculptCollectible } from "./collectibles";
 import { isPlant, isCollectible, type Burger, type IceCream, type Starter } from "./starters";
 
-import { contour, pillow, bead, cord, tau, turned, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
+import { contour, pillow, bead, cord, tau, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
 import { potProfile, sculptPlant } from "./plants";
+import type { Drink } from "./drinks";
 import { cupcakeWall, sculptCupcake } from "./cupcake";
 import { macaronBore } from "./macaron";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
@@ -59,8 +60,6 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
   if (id === "mushroom") return (_x: number, _y: number, z: number) => stemRelief(options.stem, z / h);
   if (id === "bun") return (_x: number, _y: number, z: number) =>
     .16 * Math.cos(tau * 2 * z / h) + .45 * Math.exp(-((z - h + 2.3) ** 2));
-  if (id === "latte") return (_x: number, _y: number, z: number) =>
-    -Math.min(4.2, wall - 1.25) * (1 - z / h) ** 2;
   if (id === "bunny") return (_x: number, _y: number, z: number) =>
     -(wall - 1.3) * (1 - .75 * z / h) * THREE.MathUtils.smoothstep(1 - z / h, .27, .34);
   if (id === "star" || id === "heart" || id === "tree") return (_x: number, _y: number, z: number) =>
@@ -73,7 +72,7 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
     .54 * Math.sin(Math.PI * z / h) ** 2;
 }
 
-export function sculpt(id: Exclude<Starter, IceCream | Burger | "macaron">, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+export function sculpt(id: Exclude<Starter, IceCream | Burger | Drink | "macaron">, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
   if (id === "cupcake") return sculptCupcake(bounds(lid)!.w / 2, top, d);
   if (isPlant(id)) return sculptPlant(id, bounds(lid)!.w / 2, top, d, shellH, shellRadius, wall);
   if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
@@ -90,10 +89,6 @@ export function sculpt(id: Exclude<Starter, IceCream | Burger | "macaron">, lid:
   const z = top - .3;
   const domes = id === "tree"
     ? boughs.map(t => pillow(transform(bough(t), local), local(0, t.y), z, t.rise * k, "cushion"))
-    : id === "latte" ? [turned([[0, z], ...Array.from({ length: 45 }, (_, i): XY => {
-      const a = i * tau / 176;
-      return [b.w / 2 - 1.55 * (1 - Math.cos(a)), z + 2.55 * Math.sin(a)];
-    }), [0, z + 2.55]])]
     : [pillow(lid, local(0, 0), z, k * ({ star: 14.7, heart: 15.6, bun: 19.6, bunny: 17.2 })[id],
       id === "bun" ? "bao" : id === "star" ? "cushion" : id)];
   add("crown", "Sculpted crown", colors.lid, mergeSimple(domes));
@@ -110,22 +105,7 @@ export function sculpt(id: Exclude<Starter, IceCream | Burger | "macaron">, lid:
   const line = (points: XY[], r: number) => cord(points.map(([x, y]) => surface(x, y)), r * k);
 
   const R = shellRadius, H = shellH;
-  if (id === "latte") {
-    // Thin tapered pours with a pointed tail and a heart in the centre.
-    const pours = [transform(footprint("heart"), (x, y) => local(x * .245, 7.7 + y * .235))];
-    for (const [w, y, drop] of [[8.05, 10.6, 12.8], [11.6, 8.9, 17.1], [15.6, 7.7, 22.2]]) {
-      const right: XY[] = [[0, y - drop], [.35 * w, y - drop + 2.4], [.82 * w, y - drop + 5.3],
-        [w, y - drop * .39], [.92 * w, y - 1.95], [.73 * w, y], [.83 * w, y - 3.8],
-        [.67 * w, y - drop + 7.05], [.27 * w, y - drop + 4.1], [0, y - drop + 3.05]];
-      pours.push(transform(contour([...right, ...right.slice(1, -1).reverse().map(([x, v]): XY => [-x, v])]), local));
-    }
-    add("foam", "Milk foam", colors.cream, mergeSimple(pours.map(p => extrude(p, .82, z + 2.05, .14))));
-    // Keep both handle ends clear of the coffee plate on thin cups.
-    const join = Math.max(2.4 - wall, -1);
-    const joint = R + Math.max(join, -Math.min(4.2, wall - 1.25) * .6);
-    add("handle", "Cup handle", colors.shell, cord([[R + join, 0, H * .79], [R + 6, 0, H * .82],
-      [R + 10.5, 0, H * .68], [R + 10, 0, H * .49], [R + 5.6, 0, H * .4], [joint, 0, H * .32]], 2.25), "shell");
-  } else if (id === "tree") {
+  if (id === "tree") {
     const snow = [[7.4, 15.35, 1.6], [12.75, 3.4, 1.95], [17.2, -9.35, 2.1]].map(([w, y, thick]) => {
       const drift = new THREE.SphereGeometry(1, 32, 72).rotateZ(Math.PI / 2);
       const pos = drift.attributes.position;

@@ -128,6 +128,8 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
   const shellColor = model.parts.find(p => p.key === "shell")?.color ?? design.colors.shell;
   const lidColor = model.lidColor;
   const unit = vb.w / 400;
+  const drawDetails = (behind: boolean) => details?.map(p => p.key.startsWith("sculpt-saucer") === behind &&
+    <path key={p.key} d={p.path} fill={p.color} stroke="#0002" strokeWidth={unit * .6} />);
 
   return (
     <div className="relative h-full w-full">
@@ -149,10 +151,11 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
 
         {/* shell footprint + charm */}
         <g filter="url(#soft)">
+          {drawDetails(true)}
           {model.charm.length > 0 && <path d={D(model.charm)} fill={design.colors.charm} stroke="#0002" strokeWidth={unit} fillRule="evenodd" />}
           <path d={wrapper || D(model.outline)} fill={shellColor} stroke="#0002" strokeWidth={unit} />
           <path d={D(model.lidOutline)} fill={lidColor} stroke="#0003" strokeWidth={unit} fillRule="evenodd" />
-          {details?.map(p => <path key={p.key} d={p.path} fill={p.color} stroke="#0002" strokeWidth={unit * .6} />)}
+          {drawDetails(false)}
         </g>
 
         {/* artwork: drag to move it, click a colour to edit it */}

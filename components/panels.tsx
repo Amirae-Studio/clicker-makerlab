@@ -1,6 +1,6 @@
 "use client";
 import { useContext, useMemo, useRef, useState } from "react";
-import { Plus, Trash2, Copy, Wand2, Lock, Shuffle, Upload, LayoutGrid, ImageIcon, Type as TypeIcon, Sparkles, Check } from "lucide-react";
+import { Plus, Trash2, Copy, Wand2, Lock, Shuffle, Upload, LayoutGrid, ImageIcon, Type as TypeIcon, Sparkles, Check, PanelTop, PanelBottom, Square } from "lucide-react";
 import { switches, type SwitchName } from "@/lib/clickSound";
 import { MX_STROKE, type SwitchView } from "@/lib/cherryMx";
 import { isIceCream, STARTERS } from "@/lib/starters";
@@ -10,7 +10,7 @@ import { isWallPattern, WALL_PATTERNS, type WallPattern } from "@/lib/wallPatter
 import { toSvgD } from "@/lib/geom";
 import { ALL_FONTS } from "@/lib/fonts";
 import type { Design, TextItem, ReliefStyle, Artwork } from "@/lib/types";
-import { edgePicture, uid, DEFAULT_DESIGN as D0, FIT_PRESETS, starterFit } from "@/lib/types";
+import { edgePicture, MAX_COVER_ROWS, uid, DEFAULT_DESIGN as D0, FIT_PRESETS, starterFit } from "@/lib/types";
 import { artTileSrc, wordTileSrc } from "@/lib/tiles";
 import type { Model } from "@/lib/build";
 import { Section, Slider, Toggle, Segmented, Tile, ColorPick, PaletteContext, PictureChoice, Btn, Fold, Note, Label, cx } from "./ui";
@@ -53,7 +53,6 @@ function starterPalette(d: Design): Partial<Record<keyof Design["colors"], strin
   const id = d.starter!;
   const details: Partial<Record<keyof Design["colors"], string>> =
     id === "tree" ? { detail: "Star and gold baubles", accent: "Ribbon and red baubles", cream: "Snow and candy cane" }
-    : id === "latte" ? { cream: "Milk foam" }
     : id === "bunny" ? { detail: "Face", accent: "Cheeks and inner ears" }
     : { detail: "Face", accent: "Cheeks", cream: "Eye highlights" };
   return starterColours[id] ?? { shell: "Shell", lid: "Top", ...details };
@@ -287,8 +286,8 @@ const naturalPeriod = (id: Texture) => (isWallPattern(id) ? WALL_PATTERNS[id].si
 function PatternPreview({ id }: { id: WallPattern }) {
   const shades = useMemo(() => {
     const W = 96, H = 48, levels = 12, { height, up } = WALL_PATTERNS[id];
-    // Icing covers the wall once; the others repeat over about two and a half tiles.
-    const across = id === "drip" ? 5 : 2.6, rows = id === "drip" ? 3 : (across * H) / W / up;
+    // Icing covers the wall once; the others repeat over about two and a half tiles. Stalks are narrow, so show more.
+    const across = id === "drip" || id === "bamboo" ? 4.6 : 2.6, rows = id === "drip" ? 2 : (across * H) / W / up;
     const at = (x: number, y: number) => height((x / W) * across + 8, ((H - y) / H) * rows, { around: 32, rows });
     const paths: string[] = Array(levels).fill("");
     for (let y = 0; y < H; y++) {
@@ -390,6 +389,15 @@ export function PatternPanel({ d, set, art }: PanelProps) {
   });
   return (
     <>
+      <Section title="Where it goes">
+        <Segmented size="sm" value={s.cover} onChange={(cover) => up({ cover })} options={[
+          { id: "full", label: "Whole wall", icon: <Square className="size-3.5" /> },
+          { id: "top", label: "Top", icon: <PanelTop className="size-3.5" /> },
+          { id: "bottom", label: "Bottom", icon: <PanelBottom className="size-3.5" /> },
+        ]} />
+        {s.cover !== "full" && s.texture !== "smooth" && <Slider label="Lining height" min={1} max={MAX_COVER_ROWS} step={1} def={D0.shell.coverRows} value={s.coverRows} onChange={(v) => up({ coverRows: v })}
+          format={(v) => (v === 1 ? "1 row" : `${v} rows`)} tip="How many rows of the pattern line the edge. Change the pattern's size below for a finer or bolder lining." />}
+      </Section>
       <Section title="Pattern around the shell">
         <div className="grid grid-cols-3 gap-2">
           {TEXTURES.map((t) => (
@@ -471,7 +479,7 @@ export function PatternPanel({ d, set, art }: PanelProps) {
           <Slider label={s.texture === "custom" ? "Tile width" : "Size"} unit="mm" min={isWallPattern(s.texture) ? naturalPeriod(s.texture) / 2 : 1.5} max={s.texture === "custom" ? 40 : 14} step={0.1} def={naturalPeriod(s.texture)} value={s.period} onChange={(v) => up({ period: v })} />
           <Slider label="Depth" unit="mm" min={0.2} max={2} step={0.05} def={D0.shell.depth} value={s.depth} onChange={(v) => up({ depth: v })} tip="How far the pattern stands out from the wall." />
           {s.texture === "swirl" && <Slider label="Twist" min={-3} max={3} step={0.05} def={1} value={s.twist} onChange={(v) => up({ twist: v })} format={(v) => `${v.toFixed(2)} turns`} />}
-          {s.texture === "custom" && !cu.scatter && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
+          {s.texture === "custom" && !cu.scatter && s.cover === "full" && <Slider label="Rows" min={0} max={8} step={1} def={0} value={cu.rows} onChange={(v) => upC({ rows: v })} format={(v) => (v === 0 ? "auto" : `${v}`)} tip="How many times the pattern repeats from bottom to top. Auto keeps the tile's own proportions." />}
         </Section>
       )}
       {s.texture !== "smooth" && (

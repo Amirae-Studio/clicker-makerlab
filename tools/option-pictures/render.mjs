@@ -8,6 +8,7 @@
  * change to the caps, shells or 3D clickers that makes the pictures out of date.
  * ONLY=icecream/ draws just the pictures whose name starts with that.
  * Add GALLERY=icecream to also render its default gallery thumbnail.
+ * Both accept lists, e.g. ONLY=latte/,cocoa/ GALLERY=latte,cocoa
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -106,10 +107,10 @@ async function framed(starter, set, item) {
 const jobs = new Map(Object.entries(PICTURES).map(([name, change]) => [name, () => option(change)]));
 for (const [starter, sets] of Object.entries(STARTER_MODELS)) for (const [key, set] of Object.entries(sets)) for (const item of Object.keys(set.items))
   jobs.set(pictureName(starter, key, item), () => framed(starter, set, item));
-for (const name of jobs.keys()) if (!name.startsWith(process.env.ONLY ?? "")) jobs.delete(name);
+const prefixes = (process.env.ONLY ?? "").split(",");
+for (const name of jobs.keys()) if (!prefixes.some(prefix => name.startsWith(prefix))) jobs.delete(name);
 
-const gallery = process.env.GALLERY;
-if (gallery && Object.hasOwn(STARTER_MODELS, gallery))
+for (const gallery of (process.env.GALLERY ?? "").split(",")) if (Object.hasOwn(STARTER_MODELS, gallery))
   jobs.set("gallery-" + gallery, () => choice(gallery, { items: { default: {} }, shot: {} }, "default"));
 
 /** A line of JSON, then the vertices: these models are too big to send as text. */
@@ -131,7 +132,7 @@ createServer(async (req, res) => {
     const body = [];
     req.on("data", (c) => body.push(c)).on("end", () => {
       mkdirSync(dirname(out + name), { recursive: true });
-      const file = name === "gallery-" + gallery ? root + "public/starters/" + gallery + ".png" : out + name + ".webp";
+      const file = name.startsWith("gallery-") ? root + "public/starters/" + name.slice(8) + ".png" : out + name + ".webp";
       writeFileSync(file, Buffer.concat(body));
       res.end();
     });

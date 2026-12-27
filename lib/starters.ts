@@ -1,3 +1,5 @@
+import { DEFAULT_DRINK, type DrinkOptions } from "./drinks";
+
 export const COLLECTIBLES = {
   capybara: { name: "Capybara Buddy", size: 38, shell: "#cd8854", lid: "#ff9826", background: "#ffebd4", trim: "#864934", accent: "#ff9591", cream: "#fff1ce", extra: "#72a846", elevation: 20 },
   turtle: { name: "Fruit Turtle", size: 44, shell: "#8cd5a0", lid: "#fb415d", background: "#d7f6ec", trim: "#42975e", accent: "#ff8199", cream: "#fff4c3", extra: "#ffdf70", elevation: 42 },
@@ -188,7 +190,8 @@ export const STARTERS = {
   star:  { name: "Puff Star", size: 54, shell: "#ed9a28", lid: "#ffce43", background: "#ffebd9" },
   bun:   { name: "Bao Bun", size: 48, shell: "#dda369", lid: "#fff1ce", background: "#dff2fc" },
   bunny: { name: "Bunny Pot", size: 48, shell: "#ff94a8", lid: "#fff9f4", background: "#ffe2eb" },
-  latte: { name: "Café Latte", size: 51, shell: "#fffaf1", lid: "#bc7949", background: "#f5e5d8" },
+  latte: { name: "Café Latte", size: 44, shell: "#fff6e7", lid: "#c57941", background: "#ffe9d3" },
+  cocoa: { name: "Hot Chocolate", size: 42, shell: "#df2036", lid: "#914e30", background: "#dff3f4" },
   heart: { name: "Sweet Heart", size: 48, shell: "#9571dd", lid: "#c6a7ff", background: "#efe5ff" },
   tree:  { name: "Snowy Pine", size: 62, shell: "#107955", lid: "#107955", background: "#d9f4e9" },
 } as const;
@@ -198,7 +201,7 @@ export const STARTER_IDS = Object.keys(STARTERS) as Starter[];
 // Group by subject in the gallery. The full registry above also supports
 // opening saved Capybara Buddy, Fruit Turtle and Axolotl projects.
 export const STARTER_GROUPS = [
-  { heading: "Food & drinks", ids: ["burger", "bun", "egg", "latte", "icecream", "melted", "cupcake", "macaron"] },
+  { heading: "Food & drinks", ids: ["burger", "bun", "egg", "latte", "cocoa", "icecream", "melted", "cupcake", "macaron"] },
   { heading: "Plants & nature", ids: ["tulip", "rose", "cactus", "pricklypear", "echeveria", "bamboo", "mushroom", "tree"] },
   { heading: "Animals & characters", ids: ["cat", "bunny", "frog", "duck", "paw", "ghost"] },
   { heading: "Shapes & buttons", ids: ["heart", "star", "panic"] },
@@ -212,7 +215,7 @@ export function starterDirection(starter: Starter): [number, number, number] {
     : isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
     : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
     : starter === "cupcake" ? [.2, .56, 1]
-    : starter === "macaron" ? [.22, .5, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
+    : starter === "macaron" ? [.22, .5, 1] : starter === "latte" ? [.21, .76, 1] : starter === "cocoa" ? [.19, .55, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
 }
 
 export const EXPRESSIONS = ["Happy", "Sleepy", "Excited", "Grumpy", "Shy", "Silly", "Minimal", "None"] as const;
@@ -328,7 +331,7 @@ export const ICING = { ...ICE_FLAVOURS, Vanilla: "#fff6e4", Strawberry: "#ff91b8
 export const CAKE_CANDY = { ...ICING, Indigo: "#5462c8", Lemon: "#ffce38" };
 export const CAKES = { Golden: "#efba76", Vanilla: ICING.Vanilla, Chocolate: ICING.Chocolate, "Red velvet": "#ab3540", Matcha: ICING.Matcha };
 
-export interface SculptOptions {
+export interface SculptOptions extends DrinkOptions {
   wrapper: typeof WRAPPERS[number];
   frosting: typeof FROSTINGS[number];
   icingHeight: number;
@@ -409,6 +412,7 @@ export interface SculptOptions {
 }
 
 export const DEFAULT_SCULPT: SculptOptions = {
+  ...DEFAULT_DRINK,
   wrapper: "Fluted", frosting: "Swirl", icingHeight: 100, cakeTopper: "None", cakeExtra: "None",
   flowerLook: 0, petalCount: 5,
   cactus: "barrel", playful: false, tufts: false, ribTwist: 0, cactusFlower: "Star", flowerSize: 100, sideFlower: false,

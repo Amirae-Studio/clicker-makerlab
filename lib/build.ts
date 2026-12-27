@@ -7,6 +7,8 @@ import {
 } from "./geom";
 import { buildShell, bottomRadius, type TileSampler } from "./shell";
 import { bodyOutline } from "./characters";
+import { isDrink } from "./drinks";
+import { cupDepth, cupRelief, cupRise, sculptDrink } from "./mug";
 import { sculpt, starterOutline, wallProfile } from "./sculpt";
 import { FEET, iceShell, sculptIceCream, type ConeFrame } from "./iceCream";
 import { overCone } from "./iceCreamModels";
@@ -457,12 +459,14 @@ export function buildModel(inp: BuildInput): Model {
   const riser = recessed ? 0 : d.shell.extra;
   // The reference picture cap extends below the end of its stem.
   const lidZ = capZ + capH + riser - (picture ? POST_INSET : 0);
+  const drink = isDrink(d.starter);
+  const mugRise = drink ? cupRise(d.sculpt.cup) : 0;
   const lidT = picture ? Math.max(6.8, d.relief.edgeLid) + d.shell.extra
-    : sculptedPocket ? Math.max(5.6, d.relief.lid) + d.shell.extra : d.relief.lid;
+    : sculptedPocket ? Math.max(5.6, d.relief.lid) + d.shell.extra + mugRise : d.relief.lid;
   if (sculptedPocket && capZ - d.fit.travel + 4.35 < housingTop + .04)
     warnings.push("The recessed top may hit the switch housing on a full press. Raise the keycap seat or reduce press travel.");
   // Sculpted buttons slide inside the rim, even without the optional guide.
-  const rim = cone ? 1.2 : d.starter === "latte" ? 2.6 : d.starter === "macaron" ? MACARON_RIM - lidT : d.starter === "egg" ? -.25 : .5;
+  const rim = cone ? 1.2 : drink ? 2.5 : d.starter === "macaron" ? MACARON_RIM - lidT : d.starter === "egg" ? -.25 : .5;
   // On an edge picture the cap itself guides the press. Its shoulder
   // ends level with the rim at full stroke, with the artwork still raised.
   const shellH = picture ? lidZ + lidT - MX_STROKE
@@ -592,7 +596,7 @@ export function buildModel(inp: BuildInput): Model {
   if (isIceCream(d.starter)) parts.push(...sculptIceCream({ id: d.starter, lid: lidOutline, top: artTop, frame, travel: d.fit.travel, files: models?.iceCream }, d));
   else if (isBurger(d.starter)) parts.push(...sculptBurger(lidOutline, artTop, layers, d));
   else if (d.starter === "macaron") parts.push(...sculptMacaron(lidOutline, artTop, layers, d));
-  else if (d.starter) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
+  else if (d.starter && !isDrink(d.starter)) parts.push(...sculpt(d.starter, lidOutline, artTop, shellH, ob.w / 2, wall, d));
   const flush = d.relief.style === "inlay";
   // an unraised main colour is already there: it is the top
   for (const { host: r, paths, members } of joinSameColour(regions.filter((x) => !x.base || raiseBase), artClip, art)) {
@@ -688,18 +692,20 @@ export function buildModel(inp: BuildInput): Model {
   /* ---------- underside engraving + feet ---------- */
   const under: Paths[] = [];
   // keep engraving and feet on the flat part of the underside
-  const profile = isIceCream(d.starter) ? iceShell(d.starter, frame, d.sculpt).relief
+  const profile = drink ? (x: number, y: number, z: number) => cupRelief(d.sculpt.cup, z / shellH, wall, Math.atan2(y, x))
+    : isIceCream(d.starter) ? iceShell(d.starter, frame, d.sculpt).relief
     : isBurger(d.starter) ? burgerWall(layers) : d.starter === "macaron" ? macaronWall(layers) : wallProfile(d.starter, shellH, wall, d.sculpt, ob.w / 2);
   // Preserve the socket at its widest corner, including a hand-moved switch.
   const spare = boreRadius - socketReach - .55;
   const taperedPot = isPlant(d.starter) && (d.sculpt.pot === "Classic" || d.sculpt.pot === "Vase");
-  const bowl = d.starter === "cupcake" || d.starter === "latte" || d.starter === "bunny" || taperedPot ? {
-    depth: Math.max(0, Math.min(spare, d.starter === "latte" ? 7 : 2.8)),
+  const bowl = d.starter === "cupcake" || drink || d.starter === "bunny" || taperedPot ? {
+    depth: Math.max(0, Math.min(spare, drink ? cupDepth(d.sculpt.cup) : 2.8)),
     height: lidZ - stroke - extension - .45, inner: true,
   } : d.starter === "egg" ? {
     depth: (d.sculpt.pan ? .36 : d.sculpt.white === "Round" ? .23 : .11) * boreRadius,
     height: shellH, inner: false,
   } : undefined;
+  if (drink) parts.push(...sculptDrink(d, bounds(lidOutline)!.w / 2, artTop, ob.w / 2, shellH, wall, bowl!));
   const taper = Math.max(0, -(profile?.(ob.w / 2, 0, 0) ?? 0)) + (bowl?.depth ?? 0);
   const engraveZone = offset(outline, -Math.max(1.6, bottomRadius(d.shell.softBottom, shellH, wall, floor) + taper + 0.6));
   const underTexts = textGeo.filter((t) => t.surface === "underside").map((t) => mirrorX(t.paths));
@@ -735,7 +741,7 @@ export function buildModel(inp: BuildInput): Model {
     feet = subtract(feet, keepOut);
   }
   const shell = buildShell(outline, {
-    bowl,
+    bowl, rolledLip: drink, band: drink && d.sculpt.rim ? (d.sculpt.mugPattern === "Drips" ? 2.4 : 1.35) : 0,
     inner: d.starter || picture ? cavity : undefined,
     // Overlap the solid outer socket wall slightly so rounding during
     // export cannot leave a slit. Stop .02 mm below the rim to avoid
@@ -747,15 +753,17 @@ export function buildModel(inp: BuildInput): Model {
     soft: frame.hood === undefined ? d.shell.soft : Math.min(d.shell.soft, .6), softBottom: d.shell.softBottom,
     tabPocket: magnet.length ? { contour: magnet[0], depth: 2.1 } : undefined,
     recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
+    lining: d.shell.cover === "full" ? null : { at: d.shell.cover, rows: d.shell.coverRows },
     tile, rows: d.shell.custom.rows, relief: profile, detail: d.shell.detail,
     // The cone surface already leaves a safe wall around the bore and socket.
-    radial: isIceCream(d.starter) || isPlant(d.starter) || d.starter === "cupcake", shapedNormals: isPlant(d.starter) || d.starter === "cupcake",
+    radial: drink || isIceCream(d.starter) || isPlant(d.starter) || d.starter === "cupcake", shapedNormals: drink || isPlant(d.starter) || d.starter === "cupcake",
     core: cone ? () => -Infinity : undefined, grain: isIceCream(d.starter) ? .32 : undefined,
     grid: { gap: d.shell.custom.gap, offset: d.shell.custom.offset, shift: d.shell.custom.shift },
     scatter: d.shell.custom.scatter ? { amount: d.shell.custom.amount, spin: d.shell.custom.spin, sizeMix: d.shell.custom.sizeMix, seed: d.shell.custom.seed } : null,
   });
   const shellColor = d.starter === "egg" && d.sculpt.pan ? d.colors.trim : d.colors.shell;
   if (shell) {
+    if (shell.band) parts.push({ key: "sculpt-rim", name: "Cup rim", geo: shell.band, color: d.colors.trim, stage: "shell", print: true });
     parts.push({ key: "shell", name: "Shell", geo: shell.body, color: shellColor, stage: "shell", print: true });
   }
 
@@ -767,7 +775,9 @@ export function buildModel(inp: BuildInput): Model {
     // On a burger it hangs from the bottom bun, which stands out from the shell.
     const heel = isBurger(d.starter) ? burgerStack(layers) : null;
     const biscuit = d.starter === "macaron" ? macaronStack(layers, d.sculpt) : null;
-    const loop = keychain(biscuit ? macaronOutline(layers, d.sculpt) : outline, cavity, d, heel ? heel.bunTop + .4 : biscuit ? biscuit.rest - .3 : shellH, texDepth + (heel ? heel.outer - ob.w / 2 : isIceCream(d.starter) ? .9 : 0), bowl, cone ? floorZ + 5 : 0,
+    const loopOffset = heel ? heel.outer - ob.w / 2 : isIceCream(d.starter) ? .9
+      : drink ? Math.max(0, cupRelief(d.sculpt.cup, .5, wall, d.charm.angle * Math.PI / 180)) : 0;
+    const loop = keychain(biscuit ? macaronOutline(layers, d.sculpt) : outline, cavity, d, heel ? heel.bunTop + .4 : biscuit ? biscuit.rest - .3 : shellH, texDepth + loopOffset, bowl, cone ? floorZ + 5 : drink && d.sculpt.saucer ? 4 : 0,
       frame.hood === undefined ? undefined : { top: Math.min(frame.hood - 4.5, floor - .2),
         radius: z => Math.min(...Array.from({ length: 72 }, (_, i) => iceShell("icecream", frame, d.sculpt).radius(z, i * Math.PI / 36))) });
     if (loop) {

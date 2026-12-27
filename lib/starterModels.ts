@@ -12,6 +12,7 @@ import {
   EXPRESSIONS, FLOWER_POTS, FRUITS, GARNISHES, GILLS, HATS, ICE_EXPRESSIONS, ICE_FLAVOURS, MACARONS, MACARON_SHAPES, PATTIES, POTS, RECIPES, SAUCES,
   SAUCE_COLORS, SCOOPS, SLICES, STEMS, TOPPERS, TOPPER_COLORS, TOPPINGS, bakeMacaron, type SculptOptions, type Starter,
 } from "./starters";
+import { CUPS, MUG_PATTERNS, HANDLES, LATTE_ART, GARNISHES as COCOA_TOPPERS, CLASSIC_COFFEE, CLASSIC_COCOA, COFFEE_MENU, COCOA_MENU, pourDrink } from "./drinks";
 import type { Design } from "./types";
 
 /** What a choice sets. Everything else stays as it is. */
@@ -45,7 +46,29 @@ export const bunColors = (v: keyof typeof BUNS) => ({ lid: BUNS[v], shell: BUNS[
 
 const topView: [number, number, number] = [.22, 1.1, 1];
 
+const cupShot: Shot = { stage: "shell", dir: [.1, .38, 1], pose: { saucer: false, mugPattern: "Plain" } };
+const crockery: Record<string, ModelSet> = {
+  cup: { items: each(CUPS, cup => ({ sculpt: { cup } })), shot: cupShot },
+  handle: { items: each(HANDLES, handle => ({ sculpt: { handle } })),
+    shot: { ...cupShot, pose: { ...cupShot.pose, cup: "Classic", rim: false }, dir: [.18, .19, 1], focus: ["handle"] } },
+  pattern: { items: each(MUG_PATTERNS, mugPattern => ({ sculpt: { mugPattern } })),
+    shot: { stage: "shell", dir: [0, .24, 1], pose: { saucer: false, rim: false } } },
+};
+
 export const STARTER_MODELS: Partial<Record<Starter, Record<string, ModelSet>>> = {
+  latte: {
+    ...crockery,
+    classics: looks(each(names(CLASSIC_COFFEE), v => pourDrink(CLASSIC_COFFEE[v]))),
+    menu: looks(each(names(COFFEE_MENU), v => pourDrink(COFFEE_MENU[v]))),
+    art: { items: each(LATTE_ART, latteArt => ({ sculpt: { latteArt } })), shot: { stage: "lid", dir: [.1, 1.85, 1], pose: { crema: false } } },
+  },
+  cocoa: {
+    ...crockery,
+    classics: looks(each(names(CLASSIC_COCOA), v => pourDrink(CLASSIC_COCOA[v]))),
+    menu: looks(each(names(COCOA_MENU), v => pourDrink(COCOA_MENU[v]))),
+    topper: { items: each(COCOA_TOPPERS, cocoaTopper => ({ sculpt: { cocoaTopper } })),
+      shot: { stage: "lid", dir: [.1, .78, 1], pose: { whip: false, mallows: 3 } } },
+  },
   icecream: {
     recipe: looks(each(names(RECIPES), (v) => {
       const { cone, scoop, first, second, ...rest } = RECIPES[v];
