@@ -179,6 +179,7 @@ export const STARTERS = {
   ...BURGERS,
   ...COLLECTIBLES,
   paw: { name: "Squishy Paw", size: 46, shell: "#fff1dd", lid: "#ff8ea8", background: "#ffe1eb" },
+  cupcake: { name: "Cup Cakes", size: 48, shell: "#ff91b8", lid: "#efba76", background: "#ffe3ee" },
   macaron: { name: "Macaron", size: 38, shell: "#f48fb1", lid: "#f48fb1", background: "#ffe4d6" },
   egg: { name: "Sunny Egg", size: 39, shell: "#fffaf1", lid: "#ffbd16", background: "#fff0c2" },
   panic: { name: "Panic Button", size: 41, shell: "#303340", lid: "#ed3038", background: "#e3e9f6" },
@@ -197,7 +198,7 @@ export const STARTER_IDS = Object.keys(STARTERS) as Starter[];
 // Group by subject in the gallery. The full registry above also supports
 // opening saved Capybara Buddy, Fruit Turtle and Axolotl projects.
 export const STARTER_GROUPS = [
-  { heading: "Food & drinks", ids: ["burger", "bun", "egg", "latte", "icecream", "melted", "macaron"] },
+  { heading: "Food & drinks", ids: ["burger", "bun", "egg", "latte", "icecream", "melted", "cupcake", "macaron"] },
   { heading: "Plants & nature", ids: ["tulip", "rose", "cactus", "pricklypear", "echeveria", "bamboo", "mushroom", "tree"] },
   { heading: "Animals & characters", ids: ["cat", "bunny", "frog", "duck", "paw", "ghost"] },
   { heading: "Shapes & buttons", ids: ["heart", "star", "panic"] },
@@ -210,6 +211,7 @@ export function starterDirection(starter: Starter): [number, number, number] {
     : isBurger(starter) ? [.17, Math.tan(BURGERS[starter].elevation * Math.PI / 180), 1]
     : isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
     : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
+    : starter === "cupcake" ? [.2, .56, 1]
     : starter === "macaron" ? [.22, .5, 1] : starter === "latte" ? [.32, .97, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
 }
 
@@ -318,7 +320,20 @@ export const CAPS = ["Round", "Wide", "Pointed", "Bell"] as const;
 export const STEMS = ["Straight", "Tapered", "Chubby"] as const;
 export const ACCESSORIES = ["None", "Flower", "Leaf", "Crown", "Bow"] as const;
 
+export const WRAPPERS = ["Fluted", "Pleated", "Petal", "Smooth"] as const;
+export const FROSTINGS = ["Swirl", "Rosette", "Cloud"] as const;
+export const CAKE_TOPPERS = ["None", "Cherry", "Strawberry", "Raspberry", "Blueberries", "Cookie", "Heart", "Candy cane"] as const;
+export const CAKE_EXTRAS = ["None", "Sprinkles", "Pearls", "Choc chips", "Stars"] as const;
+export const ICING = { ...ICE_FLAVOURS, Vanilla: "#fff6e4", Strawberry: "#ff91b8", Raspberry: "#e72850", Cocoa: "#552e1f" };
+export const CAKE_CANDY = { ...ICING, Indigo: "#5462c8", Lemon: "#ffce38" };
+export const CAKES = { Golden: "#efba76", Vanilla: ICING.Vanilla, Chocolate: ICING.Chocolate, "Red velvet": "#ab3540", Matcha: ICING.Matcha };
+
 export interface SculptOptions {
+  wrapper: typeof WRAPPERS[number];
+  frosting: typeof FROSTINGS[number];
+  icingHeight: number;
+  cakeTopper: typeof CAKE_TOPPERS[number];
+  cakeExtra: typeof CAKE_EXTRAS[number];
   pot: typeof CACTUS_POTS[number] | typeof FLOWER_POTS[number];
   flowerLook: number;
   petalCount: number;
@@ -394,6 +409,7 @@ export interface SculptOptions {
 }
 
 export const DEFAULT_SCULPT: SculptOptions = {
+  wrapper: "Fluted", frosting: "Swirl", icingHeight: 100, cakeTopper: "None", cakeExtra: "None",
   flowerLook: 0, petalCount: 5,
   cactus: "barrel", playful: false, tufts: false, ribTwist: 0, cactusFlower: "Star", flowerSize: 100, sideFlower: false,
   pot: "Classic", pebbles: true, plantHeight: 100, bloom: 65, ribs: 10, flowering: true, dots: true, shoots: 3, pointed: false,
@@ -410,3 +426,38 @@ export const DEFAULT_SCULPT: SculptOptions = {
   twoTone: false, dippedRim: false, jimmies: 0, lean: 11,
   patty: "Beef", slices: "Tomato", cheese: true, lettuce: true, pickles: false, seeds: 28,
 };
+
+/** Each bakery look resets just the cupcake controls. Match colours across
+ * the wrapper and icing so the default fits a four-spool printer. */
+type Cupcake = Pick<SculptOptions, "wrapper" | "frosting" | "cakeTopper" | "cakeExtra"> & {
+  cup: keyof typeof ICING; sponge: keyof typeof CAKES; first: keyof typeof ICING; second?: keyof typeof ICING;
+  accent?: string; sprinkle?: string; leaf?: string; count?: number; height?: number;
+};
+export const CUPCAKES: Record<string, Cupcake> = {
+  "Cherry swirl": { wrapper: "Fluted", cup: "Strawberry", sponge: "Golden", frosting: "Swirl", first: "Strawberry", second: "Vanilla",
+    cakeTopper: "Cherry", cakeExtra: "Sprinkles", sprinkle: ICING.Vanilla, leaf: CAKES.Golden, count: 21 },
+  "Berry cream": { wrapper: "Pleated", cup: "Strawberry", sponge: "Golden", frosting: "Cloud", first: "Vanilla",
+    cakeTopper: "Raspberry", cakeExtra: "None" },
+  "Choc chip": { wrapper: "Fluted", cup: "Vanilla", sponge: "Golden", frosting: "Rosette", first: "Vanilla",
+    cakeTopper: "Cookie", cakeExtra: "Choc chips", count: 12, height: 85 },
+  "Blueberry": { wrapper: "Petal", cup: "Vanilla", sponge: "Golden", frosting: "Rosette", first: "Blueberry",
+    cakeTopper: "Blueberries", cakeExtra: "None", accent: CAKE_CANDY.Indigo },
+  "Strawberry": { wrapper: "Fluted", cup: "Chocolate", sponge: "Chocolate", frosting: "Swirl", first: "Strawberry",
+    cakeTopper: "Strawberry", cakeExtra: "None" },
+  "Star candy": { wrapper: "Petal", cup: "Blueberry", sponge: "Vanilla", frosting: "Cloud", first: "Strawberry", second: "Blueberry",
+    cakeTopper: "Heart", cakeExtra: "Stars", accent: ICING.Strawberry, sprinkle: CAKE_CANDY.Lemon, count: 11 },
+  "Peppermint": { wrapper: "Pleated", cup: "Raspberry", sponge: "Chocolate", frosting: "Swirl", first: "Vanilla", second: "Raspberry",
+    cakeTopper: "Candy cane", cakeExtra: "Pearls", sprinkle: ICING.Vanilla, height: 110 },
+  "Mint cocoa": { wrapper: "Smooth", cup: "Cocoa", sponge: "Chocolate", frosting: "Rosette", first: "Mint", second: "Chocolate",
+    cakeTopper: "None", cakeExtra: "Choc chips", count: 19 },
+};
+export function bakeCupcake(m: Cupcake) {
+  const { wrapper, frosting, cakeTopper, cakeExtra } = m;
+  return {
+    sculpt: { wrapper, frosting, cakeTopper, cakeExtra, twoTone: !!m.second, icingHeight: m.height ?? 100, sprinkles: m.count ?? 26 },
+    colors: { shell: ICING[m.cup], charm: ICING[m.cup], lid: CAKES[m.sponge], cream: ICING[m.first],
+      extra: ICING[m.second ?? (m.first === "Vanilla" ? "Strawberry" : "Vanilla")],
+      accent: m.accent ?? ICING.Raspberry, sprinkle: m.sprinkle ?? CAKE_CANDY.Lemon, leaf: m.leaf ?? "#65bd78",
+      trim: ICING.Cocoa, wafer: CAKES.Golden, detail: m.accent ?? ICING.Raspberry },
+  };
+}

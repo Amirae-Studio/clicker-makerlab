@@ -7,6 +7,7 @@
  * Choices that only change a colour are swatches in components/StarterControls.tsx.
  */
 import {
+  CAKE_CANDY, CAKE_EXTRAS, CAKE_TOPPERS, CUPCAKES, FROSTINGS, ICING, WRAPPERS, bakeCupcake,
   ACCESSORIES, BILLS, BREEDS, BUNS, BURGER_MENU, CACTUS_FLOWERS, CACTUS_POTS, CACTUS_SOIL, CAPS, CHEESES, CONES, CONE_COLORS, CREAMS, DRIZZLES,
   EXPRESSIONS, FLOWER_POTS, FRUITS, GARNISHES, GILLS, HATS, ICE_EXPRESSIONS, ICE_FLAVOURS, MACARONS, MACARON_SHAPES, PATTIES, POTS, RECIPES, SAUCES,
   SAUCE_COLORS, SCOOPS, SLICES, STEMS, TOPPERS, TOPPER_COLORS, TOPPINGS, bakeMacaron, type SculptOptions, type Starter,
@@ -103,6 +104,21 @@ export const STARTER_MODELS: Partial<Record<Starter, Record<string, ModelSet>>> 
   paw: {
     animal: { items: each(["Cat", "Dog", "Bear"] as const, (animal) => ({ sculpt: { animal } })), shot: {} },
     pad: { items: each(["Bean", "Round", "Heart"] as const, (pad) => ({ sculpt: { pad } })), shot: {} },
+  },
+  cupcake: {
+    flavour: looks(each(names(CUPCAKES), v => bakeCupcake(CUPCAKES[v]))),
+    wrapper: { items: each(WRAPPERS, wrapper => ({ sculpt: { wrapper } })), shot: { stage: "shell", dir: [.18, .38, 1] } },
+    frosting: { items: each(FROSTINGS, frosting => ({ sculpt: { frosting } })),
+      shot: { stage: "lid", pose: { cakeTopper: "None", cakeExtra: "None" } } },
+    topper: { items: each(CAKE_TOPPERS, cakeTopper => ({ sculpt: { cakeTopper },
+      colors: cakeTopper === "None" || cakeTopper === "Cookie" ? undefined : {
+        accent: cakeTopper === "Blueberries" ? CAKE_CANDY.Indigo : ICING.Raspberry,
+        ...(["Strawberry", "Raspberry", "Blueberries"].includes(cakeTopper) && { leaf: "#65bd78" }),
+        ...(cakeTopper === "Candy cane" && { sprinkle: ICING.Vanilla }),
+      } })),
+      shot: { stage: "lid", focus: ["fruit", "leaves", "stalk", "cookie", "heart", "cane"], pose: { cakeExtra: "None", twoTone: false } } },
+    extras: { items: each(CAKE_EXTRAS, cakeExtra => ({ sculpt: { cakeExtra } })),
+      shot: { stage: "lid", dir: [.18, .94, 1], pose: { cakeTopper: "None", twoTone: false } } },
   },
   macaron: {
     flavour: looks(each(names(MACARONS), (v) => { const [sculpt, colors] = bakeMacaron(MACARONS[v]); return { sculpt, colors }; })),

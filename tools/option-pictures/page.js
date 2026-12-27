@@ -62,11 +62,14 @@ async function load(name) {
 for (const name of await (await fetch("/pictures.json")).json()) {
   draw(await load(name));
   // Shrink it for smooth edges and a small file.
-  const w = name.includes("/") ? 240 : W, small = Object.assign(document.createElement("canvas"), { width: w, height: w * H / W });
+  const gallery = name.startsWith("gallery-");
+  const w = gallery ? 480 : name.includes("/") ? 240 : W;
+  const small = Object.assign(document.createElement("canvas"), { width: w, height: gallery ? 400 : w * H / W });
   const ctx = small.getContext("2d");
   ctx.imageSmoothingQuality = "high";
-  ctx.drawImage(renderer.domElement, 0, 0, small.width, small.height);
-  const blob = await new Promise((done) => small.toBlob(done, "image/webp", .86));
+  const width = small.height * W / H;
+  ctx.drawImage(renderer.domElement, (w - width) / 2, 0, width, small.height);
+  const blob = await new Promise((done) => small.toBlob(done, gallery ? "image/png" : "image/webp", .86));
   await fetch("/" + name, { method: "POST", body: blob });
   small.style.width = "110px";
   const figure = Object.assign(document.createElement("figure"), { style: "display:inline-block;margin:2px;text-align:center" });

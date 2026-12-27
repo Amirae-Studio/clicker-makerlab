@@ -199,3 +199,19 @@ export function crumbs(x: number, y: number, z: number, least = 0) {
   }
   return high;
 }
+
+// One closed capsule. Small enough that sixty of them stay light.
+export function sprinkle(a: XYZ, b: XYZ, r: number) {
+  const from = new THREE.Vector3(...a), axis = new THREE.Vector3(...b).sub(from);
+  const g = new THREE.SphereGeometry(r, 10, 8).rotateX(Math.PI / 2);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) if (p.getZ(i) > .001) p.setZ(i, p.getZ(i) + axis.length());
+  // The sphere's poles have collapsed quads. Drop them to keep the edges paired.
+  const index = Array.from(g.index!.array), kept: number[] = [];
+  for (let i = 0; i < index.length; i += 3) {
+    const [u, v, w] = [0, 1, 2].map(j => new THREE.Vector3().fromBufferAttribute(p, index[i + j]));
+    if (u.distanceTo(v) > 1e-5 && v.distanceTo(w) > 1e-5 && u.distanceTo(w) > 1e-5) kept.push(index[i], index[i + 1], index[i + 2]);
+  }
+  g.setIndex(kept);
+  return g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize())).translate(...a);
+}

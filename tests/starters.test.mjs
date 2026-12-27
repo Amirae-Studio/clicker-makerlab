@@ -11,8 +11,8 @@ const { area, bounds, offset, subtract, inside, sliceMesh, intersect } = await i
 const { loadModels } = await import("../lib/models.ts");
 const { loadIceCream } = await import("../lib/iceCreamModels.ts");
 const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
-const { STARTER_IDS, STARTER_GROUPS } = await import("../lib/starters.ts");
-const { export3mf, exportStlZip, printGroups } = await import("../lib/export3mf.ts");
+const { STARTER_IDS, STARTER_GROUPS, bakeCupcake, CUPCAKES, FROSTINGS } = await import("../lib/starters.ts");
+const { export3mf, exportStlZip, printGroups, filamentColors } = await import("../lib/export3mf.ts");
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async file => new Response(readFileSync("public" + file));
@@ -209,6 +209,38 @@ function variant(id, options) {
   }
   return { m, part };
 }
+
+test("cupcake presets keep their toppings on the moving part and clear the wrapper", () => {
+  const d = starterDesign("cupcake");
+  assert.equal(filamentColors(printGroups(build(d).parts)).length, 4);
+  for (const recipe of Object.values(CUPCAKES)) {
+    const { sculpt } = bakeCupcake(recipe);
+    const { part, m } = variant("cupcake", sculpt);
+    assert.equal(!!part("ribbon"), sculpt.twoTone);
+    assert.equal(!!part("sugar"), sculpt.cakeExtra !== "None");
+    for (const p of m.parts.filter(p => p.key.startsWith("sculpt-"))) assert.equal(p.stage, "lid");
+    if (sculpt.cakeTopper !== "None") {
+      const topper = part("fruit") ?? part("cookie") ?? part("heart") ?? part("cane");
+      assert.ok(topper.geo.boundingBox.min.z < part("icing").geo.boundingBox.max.z - 1, sculpt.cakeTopper);
+    }
+  }
+});
+
+test("both frosting colours cover the same surface as a single flavour at either height", () => {
+  for (const frosting of FROSTINGS) for (const icingHeight of [70, 135]) {
+    const options = { frosting, icingHeight, cakeExtra: "None", cakeTopper: "None" };
+    const single = variant("cupcake", { ...options, twoTone: false }).part("icing").geo;
+    const { part } = variant("cupcake", { ...options, twoTone: true });
+    const first = part("icing").geo, second = part("ribbon").geo;
+    const box = single.boundingBox;
+    for (const t of [.17, .42, .78]) {
+      const z = box.min.z + t * (box.max.z - box.min.z);
+      const a = sliceMesh(first, z), b = sliceMesh(second, z);
+      assert.ok(Math.abs(area(a) + area(b) - area(sliceMesh(single, z))) < .05);
+      assert.ok(Math.abs(area(intersect(a, b))) < .01);
+    }
+  }
+});
 
 test("paw pads clear the fixed claws and toe beans", () => {
   const bear = variant("paw", { animal: "Bear", claws: true, pad: "Heart" });

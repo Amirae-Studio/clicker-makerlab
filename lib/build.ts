@@ -693,7 +693,7 @@ export function buildModel(inp: BuildInput): Model {
   // Preserve the socket at its widest corner, including a hand-moved switch.
   const spare = boreRadius - socketReach - .55;
   const taperedPot = isPlant(d.starter) && (d.sculpt.pot === "Classic" || d.sculpt.pot === "Vase");
-  const bowl = d.starter === "latte" || d.starter === "bunny" || taperedPot ? {
+  const bowl = d.starter === "cupcake" || d.starter === "latte" || d.starter === "bunny" || taperedPot ? {
     depth: Math.max(0, Math.min(spare, d.starter === "latte" ? 7 : 2.8)),
     height: lidZ - stroke - extension - .45, inner: true,
   } : d.starter === "egg" ? {
@@ -749,7 +749,7 @@ export function buildModel(inp: BuildInput): Model {
     recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
     tile, rows: d.shell.custom.rows, relief: profile, detail: d.shell.detail,
     // The cone surface already leaves a safe wall around the bore and socket.
-    radial: isIceCream(d.starter) || isPlant(d.starter), shapedNormals: isPlant(d.starter),
+    radial: isIceCream(d.starter) || isPlant(d.starter) || d.starter === "cupcake", shapedNormals: isPlant(d.starter) || d.starter === "cupcake",
     core: cone ? () => -Infinity : undefined, grain: isIceCream(d.starter) ? .32 : undefined,
     grid: { gap: d.shell.custom.gap, offset: d.shell.custom.offset, shift: d.shell.custom.shift },
     scatter: d.shell.custom.scatter ? { amount: d.shell.custom.amount, spin: d.shell.custom.spin, sizeMix: d.shell.custom.sizeMix, seed: d.shell.custom.seed } : null,

@@ -16,7 +16,7 @@ test("a plain clicker, the opening one and the free 3D clickers never ask for Pr
   assert.deepEqual(proNeeds({ design: DEFAULT_DESIGN }), []);
   assert.deepEqual(proNeeds(DEFAULT_CLICKER), []);
   const free = STARTER_IDS.filter(id => !isProStarter(id));
-  assert.equal(free.length, 12 + Object.keys(PLANTS).length);
+  assert.equal(free.length, 13 + Object.keys(PLANTS).length);
   for (const id of free) assert.deepEqual(proNeeds({ design: starterDesign(id) }), [], id);
 });
 

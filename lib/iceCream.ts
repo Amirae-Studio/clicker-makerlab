@@ -4,7 +4,7 @@ import type { Design } from "./types";
 import type { IceCream, SculptOptions } from "./starters";
 import { scoopFile, type SculptFiles } from "./iceCreamModels";
 import { bounds, mergeSimple, type Paths } from "./geom";
-import { bead, cord, crownHeight, mould, tau, type XY, type XYZ } from "./sculptPrimitives";
+import { bead, cord, crownHeight, mould, sprinkle, tau, type XY, type XYZ } from "./sculptPrimitives";
 
 type Mesh = THREE.BufferGeometry;
 type Cone = SculptOptions["cone"];
@@ -243,22 +243,6 @@ function sprinkles(count: number, height: (x: number, y: number) => number, clea
     sites.push([x, y, z]);
   }
   return out;
-}
-
-// One closed capsule. Small enough that sixty of them stay light.
-function sprinkle(a: XYZ, b: XYZ, r: number) {
-  const from = new THREE.Vector3(...a), axis = new THREE.Vector3(...b).sub(from);
-  const g = new THREE.SphereGeometry(r, 10, 8).rotateX(Math.PI / 2);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) if (p.getZ(i) > .001) p.setZ(i, p.getZ(i) + axis.length());
-  // The sphere's poles have collapsed quads. Drop them to keep the edges paired.
-  const index = Array.from(g.index!.array), kept: number[] = [];
-  for (let i = 0; i < index.length; i += 3) {
-    const [u, v, w] = [0, 1, 2].map(j => new THREE.Vector3().fromBufferAttribute(p, index[i + j]));
-    if (u.distanceTo(v) > 1e-5 && v.distanceTo(w) > 1e-5 && u.distanceTo(w) > 1e-5) kept.push(index[i], index[i + 1], index[i + 2]);
-  }
-  g.setIndex(kept);
-  return g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis.normalize())).translate(...a);
 }
 
 /* ---------------- fitting ---------------- */

@@ -7,6 +7,7 @@ import { isPlant, isCollectible, type Burger, type IceCream, type Starter } from
 
 import { contour, pillow, bead, cord, tau, turned, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
 import { potProfile, sculptPlant } from "./plants";
+import { cupcakeWall, sculptCupcake } from "./cupcake";
 import { macaronBore } from "./macaron";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
 
@@ -52,6 +53,7 @@ export function starterOutline(id: Starter, size: number, inset: number, options
 // Raised rim, turned bamboo hoops and the curved cup profile. Only the
 // outside moves, leaving the bore straight for the full switch travel.
 export function wallProfile(id: Starter | null, h: number, wall: number, options: Design["sculpt"], radius: number) {
+  if (id === "cupcake") return cupcakeWall(h, wall, options.wrapper);
   if (isPlant(id)) return potProfile(options.pot, h, wall, radius, id);
   if (isCollectible(id)) return collectibleProfile(id, h, wall);
   if (id === "mushroom") return (_x: number, _y: number, z: number) => stemRelief(options.stem, z / h);
@@ -72,6 +74,7 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
 }
 
 export function sculpt(id: Exclude<Starter, IceCream | Burger | "macaron">, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
+  if (id === "cupcake") return sculptCupcake(bounds(lid)!.w / 2, top, d);
   if (isPlant(id)) return sculptPlant(id, bounds(lid)!.w / 2, top, d, shellH, shellRadius, wall);
   if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
   if (id === "paw" || id === "egg" || id === "panic" || id === "cat" || id === "mushroom")

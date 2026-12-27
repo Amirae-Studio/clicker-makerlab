@@ -26,10 +26,15 @@ type Drag = { kind: "text" | "art" | "switch" | "pick"; id?: string; idx?: numbe
 
 // Project raised details into the flat editor.
 // The worker sends triangle soup, so we can union its upward-facing facets.
-function projectDetail({ geo }: Part) {
+function projectDetail({ geo }: Part, piping = false) {
   const pos = geo.attributes.position;
+  if (piping && !geo.boundingBox) geo.computeBoundingBox();
+  // The two frosting colours share a twisted cut down to the axis.
+  // Project only the outer surface, keeping the fan at the very tip.
+  const internal = (i: number) => pos.getX(i) === 0 && pos.getY(i) === 0 && pos.getZ(i) < geo.boundingBox!.max.z;
   const triangles: [number, number][][] = [];
   for (let i = 0; i < pos.count; i += 3) {
+    if (piping && (internal(i) || internal(i + 1) || internal(i + 2))) continue;
     const a = pos.getX(i), b = pos.getY(i), c = pos.getX(i + 1), d = pos.getY(i + 1);
     const e = pos.getX(i + 2), f = pos.getY(i + 2);
     if ((c - a) * (f - b) > (d - b) * (e - a)) triangles.push([[a, b], [c, d], [e, f]]);
@@ -59,7 +64,10 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
     .filter(p => p.key.startsWith("sculpt-") && !["sculpt-neck", "sculpt-gills", "sculpt-sugarEdge", "sculpt-crumb", "sculpt-biscuit", "sculpt-gasket"].includes(p.key))
     .sort((a, b) => Number(a.stage === "lid") - Number(b.stage === "lid"))
     .map(p => {
-      if (p.key !== "sculpt-crown" || isPlant(design.starter)) return { key: p.key, color: p.color, path: projectDetail(p) };
+      if (p.key !== "sculpt-crown" || isPlant(design.starter)) {
+        const piping = design.starter === "cupcake" && (p.key === "sculpt-icing" || p.key === "sculpt-ribbon");
+        return { key: p.key, color: p.color, path: projectDetail(p, piping) };
+      }
       // Most crowns match the plate. Only slice the ones with a different footprint.
       if (!p.geo.boundingBox) p.geo.computeBoundingBox();
       const box = p.geo.boundingBox!;
@@ -68,6 +76,13 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
         : design.starter === "paw" || design.starter === "egg" ? sliceMesh(p.geo, box.min.z + .1) : [];
       return { key: p.key, color: p.color, path: toSvgD(path) };
     }), [model, design.starter]);
+  // The cupcake has a circular bore, but its wrapper is pleated. Sample
+  // the outside just below the rounded lip to show the actual folds.
+  const wrapper = useMemo(() => {
+    if (design.starter !== "cupcake" || !model) return;
+    const shell = model.parts.find(p => p.key === "shell");
+    if (shell) return toSvgD(sliceMesh(shell.geo, model.dims.shellH - design.shell.soft - .013, "solid"));
+  }, [design.starter, design.shell.soft, model]);
   const vb = useMemo(() => {
     if (!model) return { x: -40, y: -40, w: 80, h: 80 };
     const b = bounds(union(model.outline, union(model.lidOutline, model.charm)))!;
@@ -135,7 +150,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
         {/* shell footprint + charm */}
         <g filter="url(#soft)">
           {model.charm.length > 0 && <path d={D(model.charm)} fill={design.colors.charm} stroke="#0002" strokeWidth={unit} fillRule="evenodd" />}
-          <path d={D(model.outline)} fill={shellColor} stroke="#0002" strokeWidth={unit} />
+          <path d={wrapper || D(model.outline)} fill={shellColor} stroke="#0002" strokeWidth={unit} />
           <path d={D(model.lidOutline)} fill={lidColor} stroke="#0003" strokeWidth={unit} fillRule="evenodd" />
           {details?.map(p => <path key={p.key} d={p.path} fill={p.color} stroke="#0002" strokeWidth={unit * .6} />)}
         </g>

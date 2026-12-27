@@ -1,4 +1,4 @@
-import { FLOWER_POTS, FLOWERS, flowerPreset, isFlower, CACTI, CACTUS_FLOWERS, CACTUS_POTS, cactusPreset, isPlant, POTS, PLANTS, GLAZES, BURGERS, COLLECTIBLES, CREAM_COLORS, DRIZZLE_COLORS, ICE_CREAMS, JAMS, isBurger, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, SCOOPS, STARTERS, STARTER_IDS, type Starter } from "./starters";
+import { CUPCAKES, bakeCupcake, FLOWER_POTS, FLOWERS, flowerPreset, isFlower, CACTI, CACTUS_FLOWERS, CACTUS_POTS, cactusPreset, isPlant, POTS, PLANTS, GLAZES, BURGERS, COLLECTIBLES, CREAM_COLORS, DRIZZLE_COLORS, ICE_CREAMS, JAMS, isBurger, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, SCOOPS, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
 
@@ -172,6 +172,7 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.jimmies = Math.round(Math.max(0, Math.min(60, d.sculpt.jimmies)));
   d.sculpt.seeds = Math.round(Math.max(0, Math.min(48, d.sculpt.seeds)));
   d.sculpt.lean = Math.max(0, Math.min(16, d.sculpt.lean));
+  d.sculpt.icingHeight = Math.max(70, Math.min(135, d.sculpt.icingHeight));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(60, d.sculpt.sprinkles)));
   // A macaron used to have sprinkles only, and no choice of topping.
   if (d.starter === "macaron" && !j.sculpt?.garnish) d.sculpt.garnish = d.sculpt.sprinkles ? "Sprinkles" : "None";
@@ -201,13 +202,13 @@ export const STARTER_GAP = .4;
 export const starterFit = (id: Starter) => id === "burger" || id === "macaron" ? { skirtGap: .3, travel: 4.2 } : { skirtGap: STARTER_GAP, travel: DEFAULT_DESIGN.fit.travel };
 
 export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
-  const preset = id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id) : null;
+  const preset = id === "cupcake" ? bakeCupcake(CUPCAKES["Cherry swirl"]) : id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id) : null;
   const plant = isPlant(id) ? PLANTS[id] : null;
   const { size, shell, lid } = STARTERS[id];
   const d = DEFAULT_DESIGN;
-  const wall = isFlower(id) ? 2.5 : plant ? 4.1 : id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
+  const wall = id === "cupcake" ? 4.3 : isFlower(id) ? 2.5 : plant ? 4.1 : id === "latte" ? 5 : id === "bunny" ? 4.6 : id === "bun" ? 3 : id === "melted" ? 3.4 : 2.2;
   const character = isCollectible(id) ? COLLECTIBLES[id] : isIceCream(id) ? ICE_CREAMS[id] : isBurger(id) ? BURGERS[id] : null;
-  const loop = !plant && !["latte", "panic", "mushroom", "cat"].includes(id);
+  const loop = !plant && !["cupcake", "latte", "panic", "mushroom", "cat"].includes(id);
   return {
     ...d, starter: id, bed: current.bed,
     sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "",
@@ -229,10 +230,10 @@ export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
       ...(id === "mushroom" && { cream: "#fff9dc", trim: "#ffc338" }),
       ...(id === "tree" && { detail: "#ffcb36", accent: "#f64247" }),
     },
-    shell: { ...d.shell, wall, extra: isFlower(id) ? 7 : plant ? 3 : id === "capybara" ? 6 : 0, soft: id === "latte" ? 2.3 : 1.35,
-      softBottom: id === "turtle" ? 2 : id === "latte" ? 3 : id === "macaron" ? .4 : id === "egg" || id === "paw" ? 4 : 1.6 },
+    shell: { ...d.shell, wall, extra: isFlower(id) ? 7 : plant ? 3 : id === "capybara" ? 6 : 0, soft: id === "cupcake" ? .65 : id === "latte" ? 2.3 : 1.35,
+      softBottom: id === "cupcake" ? .8 : id === "turtle" ? 2 : id === "latte" ? 3 : id === "macaron" ? .4 : id === "egg" || id === "paw" ? 4 : 1.6 },
     charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "icecream" ? 165 : 90,
       ring: 4.4, lift: id === "icecream" ? 1 : id === "melted" ? .5 : character || id === "macaron" ? .65 : 1 },
-    fit: { ...d.fit, mxClearance: !!plant || !!character || id === "macaron", guide: false, ...starterFit(id) },
+    fit: { ...d.fit, mxClearance: !!plant || !!character || id === "cupcake" || id === "macaron", guide: false, ...starterFit(id) },
   };
 }

@@ -7,6 +7,7 @@
  * then open http://localhost:5199 and wait for "done". Run it again after a
  * change to the caps, shells or 3D clickers that makes the pictures out of date.
  * ONLY=icecream/ draws just the pictures whose name starts with that.
+ * Add GALLERY=icecream to also render its default gallery thumbnail.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -107,6 +108,10 @@ for (const [starter, sets] of Object.entries(STARTER_MODELS)) for (const [key, s
   jobs.set(pictureName(starter, key, item), () => framed(starter, set, item));
 for (const name of jobs.keys()) if (!name.startsWith(process.env.ONLY ?? "")) jobs.delete(name);
 
+const gallery = process.env.GALLERY;
+if (gallery && Object.hasOwn(STARTER_MODELS, gallery))
+  jobs.set("gallery-" + gallery, () => choice(gallery, { items: { default: {} }, shot: {} }, "default"));
+
 /** A line of JSON, then the vertices: these models are too big to send as text. */
 async function pack({ parts, ...view }) {
   const head = { ...view, parts: parts.map(({ color, face, pos }) => ({ color, face, length: pos.length })) };
@@ -126,7 +131,8 @@ createServer(async (req, res) => {
     const body = [];
     req.on("data", (c) => body.push(c)).on("end", () => {
       mkdirSync(dirname(out + name), { recursive: true });
-      writeFileSync(`${out}${name}.webp`, Buffer.concat(body));
+      const file = name === "gallery-" + gallery ? root + "public/starters/" + gallery + ".png" : out + name + ".webp";
+      writeFileSync(file, Buffer.concat(body));
       res.end();
     });
   } else if (jobs.has(name)) {

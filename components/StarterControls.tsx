@@ -2,6 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { applyChoice, bunColors, isChosen, pictureName, STARTER_MODELS } from "@/lib/starterModels";
 import {
+  CAKES, CAKE_CANDY, CAKE_EXTRAS, CAKE_TOPPERS, CUPCAKES, FROSTINGS, ICING, WRAPPERS, bakeCupcake,
   ACCESSORIES, BERRIES, BISCUITS, BLOOMS, BUNS, CACTI, CACTUS_FLOWERS, CACTUS_GREENS, CACTUS_POTS, CAPS, CHEESES, CONES, CONE_COLORS, CREAM_COLORS, DRIZZLE_COLORS,
   EXPRESSIONS, FLOWERS, FLOWER_COLORS, FLOWER_LEAVES, GLAZES, ICE_FLAVOURS, JAMS, PLANTS, POTS, SAUCES, SAUCE_COLORS, SCOOPS, STEMS, TOPPINGS, bakeMacaron,
   biscuitInk, cactusPreset, flowerPreset, isFlower, isPlant, surpriseMacaron, type Cactus, type SculptOptions, type Starter,
@@ -29,6 +30,8 @@ export const starterColours: Partial<Record<Starter, Palette>> = {
   axolotl: { shell: "Body", lid: "Head", trim: "Gills and freckles", accent: "Fronds and cheeks", detail: "Face", cream: "Highlights", extra: "Name" },
   ghost: { shell: "Base", lid: "Ghost", trim: "Hat and stem", cream: "Pumpkin and ribbon", detail: "Face", accent: "Cheeks", extra: "Buckle and stars" },
   paw: { shell: "Fur", lid: "Main pad", accent: "Toe beans", cream: "Claws" },
+  cupcake: { shell: "Wrapper", lid: "Cake", cream: "Frosting", extra: "Second frosting", accent: "Fruit or candy", leaf: "Leaves or stem",
+    wafer: "Cookie", trim: "Chocolate", detail: "Sprinkles or pearls", sprinkle: "Second sugar colour, stars, stripes or seeds" },
   macaron: { shell: "Lower biscuit", lid: "Upper biscuit", cream: "Filling and some sprinkles", extra: "Jam and berries", trim: "Drizzle and whipped cream", wafer: "Nuts, cocoa or gold leaf", accent: "Cherry, sprinkles and cheeks", sprinkle: "More sprinkles", leaf: "Cherry stalk", detail: "Face" },
   egg: { shell: "Egg white", lid: "Yolk", trim: "Pan", detail: "Face", accent: "Cheeks" },
   panic: { shell: "Housing", lid: "Button", cream: "Lettering and screws", accent: "Warning ring", detail: "Stripes and gasket" },
@@ -317,6 +320,37 @@ export function starterOptions(d: Design, set: SetD): StarterOptions {
       </> },
       { title: "Main pad", body: models("pad") },
     ] };
+    case "cupcake": return {
+      looks: { title: "Flavours", body: models("flavour") },
+      surprise: () => {
+        const recipe = pick(Object.values(CUPCAKES)), cakeTopper = pick(CAKE_TOPPERS);
+        const choice = bakeCupcake({ ...recipe, cakeTopper, wrapper: pick(WRAPPERS), frosting: pick(FROSTINGS),
+          cakeExtra: pick(CAKE_EXTRAS), accent: cakeTopper === "Blueberries" ? CAKE_CANDY.Indigo : ICING.Raspberry, leaf: "#65bd78" });
+        update(choice.sculpt, choice.colors);
+      },
+      parts: [
+        { title: "Wrapper", body: <>
+          {models("wrapper")}
+          {tint("Wrapper colour", ICING, "shell", withLoop)}
+          {tint("Cake", CAKES, "lid")}
+        </> },
+        { title: "Frosting", body: <>
+          {models("frosting")}
+          {tint("Flavour", ICING, "cream")}
+          <Toggle label="Dual frosting" checked={s.twoTone} onChange={twoTone => update({ twoTone })} />
+          {s.twoTone && tint("Second flavour", ICING, "extra")}
+          <Slider label="Frosting height" unit="%" min={70} max={135} step={5} def={100} value={s.icingHeight} onChange={icingHeight => update({ icingHeight })} />
+        </> },
+        { title: "Toppings", body: <>
+          {models("topper")}
+          {s.cakeTopper === "Cookie" ? tint("Cookie", CAKES, "wafer") : s.cakeTopper !== "None" && tint("Topping colour", CAKE_CANDY, "accent")}
+          {models("extras", "Finishing touches")}
+          {(s.cakeExtra === "Sprinkles" || s.cakeExtra === "Pearls") && tint("First colour", CAKE_CANDY, "detail")}
+          {s.cakeExtra === "Choc chips" ? tint("Chocolate", ICING, "trim") : s.cakeExtra !== "None" && tint(s.cakeExtra === "Stars" ? "Stars" : "Second colour", CAKE_CANDY, "sprinkle")}
+          {s.cakeExtra !== "None" && <Slider label="Amount" min={4} max={28} step={1} def={21} value={s.sprinkles} onChange={sprinkles => update({ sprinkles })} />}
+        </> },
+      ],
+    };
     case "macaron": return {
       looks: { title: "Flavours", body: models("flavour") },
       surprise: () => update(...bakeMacaron(surpriseMacaron())),
