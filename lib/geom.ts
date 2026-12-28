@@ -461,6 +461,38 @@ function flatPrism(a: Paths, depth: number, z: number): THREE.BufferGeometry | n
   return g.translate(0, 0, z);
 }
 
+/**
+ * Triangulate a flat face without losing any of its points. Earcut drops points
+ * in a straight row, like the feet of letters on one baseline, and the walls
+ * that still use them then leave cracks. A bend far below print resolution, used
+ * only to choose the triangles, keeps every row from being quite straight.
+ */
+export function triangulateAll(contour: [number, number][], holes: [number, number][][]): number[][] {
+  const bend = (ring: [number, number][]) => ring.map(([x, y]) => new THREE.Vector2(x + 1e-6 * y * y, y + 1e-6 * x * x));
+  return THREE.ShapeUtils.triangulateShape(bend(contour), holes.map(bend));
+}
+
+/** A straight prism for lettering, watertight even where letters share a baseline. */
+export function letterPrism(a: Paths, depth: number, z = 0): THREE.BufferGeometry | null {
+  const pos: number[] = [];
+  for (const piece of islands(a)) {
+    const [outer, ...holes] = piece.map(toPts), all = [outer, ...holes].flat();
+    for (const [i, j, k] of triangulateAll(outer, holes)) {
+      const [p, q, r] = [all[i], all[j], all[k]];
+      pos.push(...p, z + depth, ...q, z + depth, ...r, z + depth, ...r, z, ...q, z, ...p, z);
+    }
+    for (const ring of [outer, ...holes]) ring.forEach((p, i) => {
+      const q = ring[(i + 1) % ring.length];
+      pos.push(...p, z, ...q, z, ...q, z + depth, ...p, z, ...q, z + depth, ...p, z + depth);
+    });
+  }
+  if (!pos.length) return null;
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
 /** Keep each part's normals when the guide and stem are joined to the lid. */
 export function mergeSimple(list: (THREE.BufferGeometry | null | undefined)[]): THREE.BufferGeometry {
   const parts = list.filter((g): g is THREE.BufferGeometry => !!g).map(g => g.index ? g.toNonIndexed() : g);

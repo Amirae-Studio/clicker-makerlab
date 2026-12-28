@@ -39,7 +39,8 @@ export function replaceFilament(design: Design, art: Artwork | null, from: strin
     if (key !== "plate" && key !== "stem") colors[key] = replace(colors[key]);
   }
   const texts = design.texts.map(t => ({ ...t, color: replace(t.color), haloColor: replace(t.haloColor) }));
-  const next = { ...design, colors, texts };
+  const under = { ...design.under, color: replace(design.under.color), markColor: replace(design.under.markColor) };
+  const next = { ...design, colors, texts, under };
   if (!art) return { design: next, art };
 
   // Keep the original trace and layer mapping intact, including colours already overridden.

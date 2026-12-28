@@ -7,6 +7,7 @@
  * Choices that only change a colour are swatches in components/StarterControls.tsx.
  */
 import {
+  PUFF_BITS, PUFF_CHARMS, PUFF_EDGES, PUFF_FACES, PUFF_LOOKS, PUFF_SHAPES, PUFF_SIDES, PUFF_TOPS, bakePuff, type Puff,
   CAKE_CANDY, CAKE_EXTRAS, CAKE_TOPPERS, CUPCAKES, FROSTINGS, ICING, WRAPPERS, bakeCupcake,
   ACCESSORIES, BILLS, BREEDS, BUNS, BURGER_MENU, CACTUS_FLOWERS, CACTUS_POTS, CACTUS_SOIL, CAPS, CHEESES, CONES, CONE_COLORS, CREAMS, DRIZZLES,
   EXPRESSIONS, FLOWER_POTS, FRUITS, GARNISHES, GILLS, HATS, ICE_EXPRESSIONS, ICE_FLAVOURS, MACARONS, MACARON_SHAPES, PATTIES, POTS, RECIPES, SAUCES,
@@ -55,7 +56,25 @@ const crockery: Record<string, ModelSet> = {
     shot: { stage: "shell", dir: [0, .24, 1], pose: { saucer: false, rim: false } } },
 };
 
+/** The star and the heart share their options. */
+const puff = (id: Puff): Record<string, ModelSet> => {
+  const plain = { puffEdge: "None", puffCharm: "None", puffBits: "None", puffSide: "None", rim: false } as const;
+  const over: [number, number, number] = [.1, 1.5, 1];
+  return {
+    look: looks(each(names(PUFF_LOOKS[id]), v => bakePuff(PUFF_LOOKS[id][v]))),
+    shape: { items: each(PUFF_SHAPES, puffShape => ({ sculpt: { puffShape } })), shot: { pose: plain } },
+    top: { items: each(PUFF_TOPS, puffTop => ({ sculpt: { puffTop } })), shot: { stage: "lid", dir: over, pose: { ...plain, face: "None" } } },
+    edge: { items: each(PUFF_EDGES, puffEdge => ({ sculpt: { puffEdge } })), shot: { stage: "lid", dir: over, pose: { ...plain, face: "None" } } },
+    charm: { items: each(PUFF_CHARMS, puffCharm => ({ sculpt: { puffCharm } })), shot: { stage: "lid", dir: over, pose: plain } },
+    bits: { items: each(PUFF_BITS, puffBits => ({ sculpt: { puffBits } })), shot: { stage: "lid", dir: over, pose: plain } },
+    side: { items: each(PUFF_SIDES, puffSide => ({ sculpt: { puffSide } })), shot: { pose: plain, dir: over } },
+    face: face(PUFF_FACES, plain, [.05, 1.9, 1]),
+  };
+};
+
 export const STARTER_MODELS: Partial<Record<Starter, Record<string, ModelSet>>> = {
+  star: puff("star"),
+  heart: puff("heart"),
   latte: {
     ...crockery,
     classics: looks(each(names(CLASSIC_COFFEE), v => pourDrink(CLASSIC_COFFEE[v]))),

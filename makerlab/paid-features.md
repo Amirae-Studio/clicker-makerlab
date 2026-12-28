@@ -13,7 +13,7 @@ change once published, because purchases are stored against it.
 | --------------- | ----- |
 | functionKey     | `pro_pack` |
 | functionName    | Clicker Labs Pro |
-| functionDesc    | Every ready-made clicker in the starter kit, 3D characters, the ice cream builder, all wall patterns or your own, and a secret message engraved underneath. For personal use. |
+| functionDesc    | Every ready-made clicker in the starter kit, every 3D clicker, all wall patterns or your own, and your own text and rubber feet dimples on the base. For personal use. |
 | originPrice     | 14.99 USD |
 | Enable discount | No |
 

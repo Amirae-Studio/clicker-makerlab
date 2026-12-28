@@ -36,7 +36,7 @@ export function contour(points: XY[]): Paths {
 
 // Loft closed rings from a flat underside to one shared crown vertex.
 // Every section is a proper solid, including the fluted folds of the bao.
-export function pillow(outline: Paths, center: XY, z: number, rise: number, style?: "bao" | "cushion" | "heart" | "bunny" | "palm") {
+export function pillow(outline: Paths, center: XY, z: number, rise: number, style?: "bao" | "cushion" | "bunny" | "palm") {
   const rim = resample(outline[0], .48, 320);
   const n = rim.length, steps = style === "bao" ? 60 : 44;
   const mean = rim.reduce((sum, [x, y]) => sum + Math.hypot(x - center[0], y - center[1]), 0) / n;
@@ -56,16 +56,11 @@ export function pillow(outline: Paths, center: XY, z: number, rise: number, styl
         const envelope = Math.sin(Math.PI * r) * (1 - r ** 3);
         radius *= 1 - .125 * crease * envelope;
         height += (.04 - .17 * crease) * envelope - .1 * Math.exp(-90 * r * r);
-      } else if (style === "cushion" || style === "heart" || style === "palm") {
+      } else if (style === "cushion" || style === "palm") {
         // Relax the silhouette toward a circle up the loft, so concave
         // corners die away before reaching the centre of the cushion.
         const blend = (1 - r) ** 1.6;
         radius *= 1 + blend * (mean / distance - 1);
-        if (style === "heart") {
-          const u = x * radius / mean, v = y * radius / mean;
-          height *= 1 - .23 * Math.exp(-10 * u*u - 5 * (v - .78) ** 2)
-            + .135 * u*u * Math.exp(-5 * (v - .32) ** 2);
-        }
         if (style === "palm") height *= 1 - .12 * Math.exp(-30 * (x * radius / mean)**2 - 10 * (y * radius / mean + .6)**2);
       } else if (style === "bunny") {
         const u = x * r / mean, v = y * r / mean;
@@ -78,7 +73,7 @@ export function pillow(outline: Paths, center: XY, z: number, rise: number, styl
       if (!i) faces.push(q, p, n * steps + 1);
     }
   }
-  const summit = style === "bao" ? .9 : style === "bunny" ? 1.022 : style === "heart" ? .989 : 1;
+  const summit = style === "bao" ? .9 : style === "bunny" ? 1.022 : 1;
   verts.push(...center, z + rise * summit, ...center, z);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));

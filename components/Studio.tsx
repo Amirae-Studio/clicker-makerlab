@@ -20,6 +20,7 @@ import { export3mf, exportStlZip, download, filamentColors, printGroups, readPro
 import { exportObj } from "@/lib/exportObj";
 import { renderCover } from "@/lib/clickerPreview";
 import { HostContext } from "@/lib/host";
+import { canAuthor } from "@/lib/assets";
 import { isProStarter, proNeeds, proUses, type ProUse } from "@/lib/pro";
 import { useHistory } from "./useHistory";
 import { useProGate } from "./Pro";
@@ -64,11 +65,33 @@ const GROUPS: { label: string; fold?: boolean; tools: { id: Tab; label: string; 
 ];
 const TABS = GROUPS.flatMap((g) => g.tools);
 
+const NOTE_MS = 20_000;
+/** A friendly note about an automatic fix. It leaves by itself, but not while someone is pointing at it. */
+function InfoNote({ text, hidden }: { text: string; hidden: boolean }) {
+  const [closed, setClosed] = useState(false);
+  const [held, setHeld] = useState(false);
+  useEffect(() => {
+    if (closed || held || hidden) return;
+    const t = setTimeout(() => setClosed(true), NOTE_MS);
+    return () => clearTimeout(t);
+  }, [closed, held, hidden]);
+  if (closed || hidden) return null;
+  return (
+    <div role="status" onPointerEnter={() => setHeld(true)} onPointerLeave={() => setHeld(false)}
+      className="pop-in pointer-events-auto flex gap-2 rounded-xl border border-mint/25 bg-panel py-2.5 pl-3 pr-2 text-xs font-medium text-ink-2 shadow-soft">
+      <Sparkles className="size-4 shrink-0 text-mint" />
+      <span className="min-w-0 flex-1">{text}</span>
+      <button type="button" onClick={() => setClosed(true)} aria-label="Close note" title="Close"
+        className="-mt-1 grid size-6 shrink-0 place-items-center rounded-md text-muted transition hover:bg-sunk hover:text-ink"><X className="size-3.5" /></button>
+    </div>
+  );
+}
+
 export default function Studio() {
   const host = useContext(HostContext);
   const h = useHistory(DEFAULT_CLICKER);
   const { design, art, name, locked, pro, included, setDesign, setArt, setName, setLocked } = h;
-  const [tab, setTab] = useState<Tab | null>("art");
+  const [tab, setTab] = useState<Tab | null>("starters");
   const [advanced, setAdvanced] = useState(false);
   const [view, setView] = useState<"3d" | "2d" | "unavailable">("3d");
   const [exploded, setExploded] = useState(true);
@@ -367,6 +390,12 @@ export default function Studio() {
           <Btn variant="ghost" className="!px-2" onClick={() => { h.reset({ ...DEFAULT_CLICKER, name }); setSelected(null); }} title="Start over"><RotateCcw className="size-4" /></Btn>
         </div>
         <div className="flex-1" />
+        {/* authoring tool: the NODE_ENV check is spelled out here so builds drop the link entirely */}
+        {process.env.NODE_ENV === "development" && canAuthor() && (
+          <a href="/pro" target="_blank" title="Choose what is Pro. Only you see this, on localhost." className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-ink-2 hover:bg-sunk hover:text-ink">
+            <Crown className="size-4" /><span className="hidden lg:inline">Pro dashboard</span>
+          </a>
+        )}
         <div className="flex rounded-full bg-sunk p-[3px]" role="group" aria-label="Theme">
           <button type="button" title="Light" aria-pressed={!dark} onClick={() => chooseTheme(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
           <button type="button" title="Dark" aria-pressed={dark} onClick={() => chooseTheme(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
@@ -432,7 +461,7 @@ export default function Studio() {
         {view !== "unavailable" && (
           <Viewport3D active={view === "3d"} onUnavailable={onUnavailable}
             model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
-            starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
+            starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab === "text" && (design.texts.find((t) => t.id === selected) ?? design.texts.at(-1))?.surface === "underside" ? "under" : tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             mxName={mxName} onMxName={setMxName}
             opts={{ hand: inHand, exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed, plate, dark }} />
@@ -527,11 +556,8 @@ export default function Studio() {
             </div>
           )}
           {modelError && <div role="alert" className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900">{modelError}</div>}
-          {!inspection && model && model.notes.map((w) => (
-            <div key={w} className="pop-in pointer-events-auto flex gap-2 rounded-xl border border-mint/25 bg-panel px-3 py-2.5 text-xs font-medium text-ink-2 shadow-soft">
-              <Sparkles className="size-4 shrink-0 text-mint" />{w}
-            </div>
-          ))}
+          {/* stays mounted while hidden, so a closed note doesn't come back */}
+          {model?.notes.map((w) => <InfoNote key={w} text={w} hidden={!!inspection} />)}
           {model && model.warnings.map((w) => (
             <div key={w} className="pop-in pointer-events-auto rounded-xl border border-amber-300/60 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900 shadow-soft dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-100">
               <div className="flex gap-2"><AlertTriangle className="size-4 shrink-0" />{w}</div>

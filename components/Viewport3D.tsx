@@ -39,11 +39,12 @@ type View = {
   /** camera direction from the target (Y is up) */
   dir: [number, number, number];
 };
-/** one view per part of the clicker: the top, the shell, its underside and the inside */
+/** one view per part of the clicker: the top, the shell, its underside and the inside.
+ * The underside is seen from behind, which is where its text reads upright. */
 const VIEWS = {
   top: { frame: (_: string, s: Stage) => s === "lid", dir: [-0.45, 0.8, 0.85] },
   shell: { frame: (_: string, s: Stage) => s === "shell", dir: [0.75, 0.6, 0.85] },
-  under: { frame: (_: string, s: Stage) => s === "shell", dir: [0.45, -0.85, 0.6] },
+  under: { frame: (_: string, s: Stage) => s === "shell", dir: [0.12, -1, -0.5] },
   inside: { frame: (k: string) => k === "socket" || k === "cap", dir: [0.3, 1, 0.55] },
   /** play: the whole clicker, from a little above, like holding it in your hand */
   play: { frame: () => true, dir: [-0.3, 0.95, 0.95] },
@@ -70,7 +71,7 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen }:
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => (p.members ?? [ak]).some((m) => m.piece === q.piece && m.idx === q.idx)));
-  const tool = p.key.startsWith("sculpt-") ? "starters" : OPENS[p.key];
+  const tool = p.key.startsWith("under-") ? "under" : p.key.startsWith("sculpt-") ? "starters" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
   return (
     <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
@@ -145,7 +146,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
 const CUT_OFFSET = .0137;
 function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
   const faces = useMemo(() => parts.flatMap(p => {
-    if (!["lid", "shell", "charm", "socket", "sculpt-crown"].includes(p.key)) return [];
+    if (!["lid", "shell", "charm", "socket", "sculpt-crown"].includes(p.key) && !/^under-(ink|mark)/.test(p.key)) return [];
     const section = sliceMesh(p.geo.clone().rotateX(Math.PI / 2), y, p.key === "sculpt-crown" ? "solid" : "evenOdd");
     const shapes = toShapes(section);
     return shapes.length ? [{ key: p.key, shapes, color: p.color }] : [];
@@ -200,7 +201,9 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
   const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
   const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "project" || focus === "shape");
-  const frame = (p: Part) => !!apart || inHand || showStarter || !!view?.frame(p.key, p.stage);
+  // Pulled apart, the base is still what the underside tools work on.
+  const below = viewKey === "under" && !!apart && !isolated;
+  const frame = (p: Part) => below ? p.stage === "shell" : !!apart || inHand || showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
   const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
@@ -212,7 +215,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
   }), [parts, apart]);
   const inspect = isolated || (opts.slice && !apart);
   const cameraDir: View["dir"] = inHand ? IN_HAND : isolated ? [.72, .86, 1] : inspect ? [.21, .29, 1]
-    : apart ? [.22, .8, 1] : showStarter ? starterDirection(starter) : view?.dir ?? OVERVIEW;
+    : below ? VIEWS.under.dir : apart ? [.22, .8, 1] : showStarter ? starterDirection(starter) : view?.dir ?? OVERVIEW;
   const travel = model ? THREE.MathUtils.clamp(model.dims.travel, 0, MX_STROKE) : 0;
   useFrame(() => {
     if (moving.current) moving.current.position.z = play ? -travel * pressDepth(press.current, performance.now()) : -Math.min(opts.depth, travel);
@@ -221,7 +224,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
     <>
       <color attach="background" args={[opts.dark ? "#20161c" : "#f4e4eb"]} />
       <CameraRig root={root} size={size} dir={cameraDir} focusKey={`${showStarter}|${viewKey}|${opts.exploded}|${opts.slice}|${isolated}|${inHand}|${animKey}`}
-        inset={inset} intro={intro} framing={inHand ? "hand" : isolated ? "switch" : inspect || apart ? "overview" : play || showStarter ? "play" : view ? "tool" : "overview"} />
+        inset={inset} intro={intro} framing={inHand ? "hand" : isolated ? "switch" : inspect || (apart && !below) ? "overview" : play || showStarter ? "play" : view ? "tool" : "overview"} />
       <hemisphereLight args={["#ffffff", "#8d8378", 1.1]} />
       <directionalLight position={[60, 140, 80]} intensity={2.2} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004} shadow-normalBias={0.6} shadow-camera-left={-120} shadow-camera-right={120} shadow-camera-top={120} shadow-camera-bottom={-120} />
       <directionalLight position={[-90, 60, -60]} intensity={0.7} />
@@ -245,7 +248,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
           {hardware && model && (
             <Lift to={switchLift} x={apart} intro={intro} fly={flyBase * .6} delay={.15}>
               <CherrySwitch model={model} geometry={hardware} color={switches[mxName].color} moving={moving}
-                frame={isolated || !!apart || viewKey === "inside" || !view || showStarter}
+                frame={isolated || (!!apart && !below) || viewKey === "inside" || !view || showStarter}
                 onOpen={open && focus !== "switch" ? () => open("switch") : undefined} />
             </Lift>
           )}

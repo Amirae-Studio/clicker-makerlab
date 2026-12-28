@@ -1,7 +1,6 @@
 {
   "v": 1,
   "name": "Fox",
-  "pro": true,
   "category": "Animals",
   "design": {
     "starter": null,

@@ -1,5 +1,6 @@
 import { parse, type Font } from "opentype.js";
 import { type Paths, fromSvgPath, union, translate, rotate, bounds } from "./geom";
+import { shapePaths, type ShapeId } from "./shapes";
 
 /** Curated picks (all Google Fonts, served as TTF through the Fontsource CDN). Any other family can be typed in. */
 export const FONT_GROUPS: { label: string; fonts: string[] }[] = [
@@ -55,6 +56,42 @@ export function previewFont(family: string) {
 
 const cache = new Map<string, Paths>();
 
+/** Symbols people type that hardly any font has. */
+const SYMBOLS: Record<string, ShapeId> = { "♥": "heart", "❤": "heart", "♡": "heart", "★": "star", "⭐": "star", "☆": "star" };
+const symbolFor = (font: Font, ch: string) => (font.charToGlyphIndex(ch) ? undefined : SYMBOLS[ch]);
+const typed = (text: string) => text.replace(/[\uFE0E\uFE0F]/g, "");
+
+/** Characters that neither the font nor our own symbols can draw. */
+export const missingChars = (font: Font, text: string) =>
+  [...new Set(typed(text))].filter((ch) => /\S/.test(ch) && !font.charToGlyphIndex(ch) && !SYMBOLS[ch]);
+
+type Drawn = { paths: Paths; adv: number; kern: number };
+/** One line as drawn letters. Characters nobody can draw are left out, instead of printing as an empty box. */
+function drawLine(font: Font, line: string, size: number, fs: number): Drawn[] {
+  const k = fs / font.unitsPerEm, out: Drawn[] = [];
+  const runs: { text: string; symbol?: ShapeId }[] = [];
+  for (const ch of typed(line)) {
+    const symbol = symbolFor(font, ch), last = runs.at(-1);
+    if (symbol || !last || last.symbol) runs.push({ text: ch, symbol }); else last.text += ch;
+  }
+  for (const { text, symbol } of runs) {
+    if (symbol) {
+      const p = shapePaths(symbol, size, { sides: 5, points: 5, pinch: 0.5, round: 0.2, stretch: 1, seed: 1 }), w = bounds(p)?.w ?? size;
+      const adv = w + size * 0.2;
+      out.push({ paths: translate(p, adv / 2, size / 2), adv, kern: 0 });
+      continue;
+    }
+    if (/^\s+$/.test(text) && !font.charToGlyphIndex(" ")) { out.push({ paths: [], adv: fs * 0.3 * text.length, kern: 0 }); continue; }
+    const glyphs = font.stringToGlyphs(text).filter((g) => g.index !== 0);
+    glyphs.forEach((g, i) => out.push({
+      paths: fromSvgPath(g.getPath(0, 0, fs).toPathData(3), (gx, gy) => [gx, -gy], 6),
+      adv: (g.advanceWidth ?? 0) * k,
+      kern: i < glyphs.length - 1 ? font.getKerningValue(g, glyphs[i + 1]) * k : 0,
+    }));
+  }
+  return out;
+}
+
 /**
  * Text -> polygons in mm, centred on 0,0. `size` is the cap height.
  * Glyphs are filled one by one (even-odd) and then merged, so joined
@@ -70,23 +107,20 @@ export function textPaths(font: Font, family: string, text: string, size: number
   const lineH = fs * 1.15;
   let all: Paths = [];
   lines.forEach((line, li) => {
-    const glyphs = font.stringToGlyphs(line);
+    const glyphs = drawLine(font, line, size, fs);
     const xs: number[] = [];
     let x = 0;
-    for (let i = 0; i < glyphs.length; i++) {
+    for (const g of glyphs) {
       xs.push(x);
-      const kern = i < glyphs.length - 1 ? font.getKerningValue(glyphs[i], glyphs[i + 1]) : 0;
-      x += ((glyphs[i].advanceWidth ?? 0) + kern) * (fs / font.unitsPerEm) + spacing;
+      x += g.adv + g.kern + spacing;
     }
     const W = x - spacing;
     const baseY = -li * lineH;
     const R = curve !== 0 ? W / ((curve * Math.PI) / 180) : 0;
     glyphs.forEach((g, i) => {
-      const d = g.getPath(0, 0, fs).toPathData(3);
-      if (!d) return;
-      let p = fromSvgPath(d, (gx, gy) => [gx, -gy], 6);
+      let p = g.paths;
       if (!p.length) return;
-      const adv = (g.advanceWidth ?? 0) * (fs / font.unitsPerEm);
+      const adv = g.adv;
       if (R) {
         const cx = xs[i] + adv / 2 - W / 2, th = cx / R;
         p = translate(p, -adv / 2, 0);

@@ -5,6 +5,9 @@
  */
 export const MAKERLAB_BUILD = process.env.MAKERLAB === "1";
 
+/** Whether tools that change files in the checkout are shown. Their API checks this again (lib/localOnly.ts). */
+export const canAuthor = () => !MAKERLAB_BUILD && process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
 /** URL of a file in public/, given as "/folder/file". Works on the page and in workers. */
 export function asset(path: string) {
   if (!MAKERLAB_BUILD) return path;

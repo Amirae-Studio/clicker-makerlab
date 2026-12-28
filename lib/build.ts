@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { Font } from "opentype.js";
 import {
   type Paths, area, bounds, circle, connect, deepestPoint, edgeDist, extrude, extrudeArtwork, fromSvgPath, inside, intersect,
-  mainContour, mergeSimple, mirrorX, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
+  letterPrism, mainContour, mergeSimple, offset, rotate, roundRect, smoothPaths, solid, subtract, tidy, transform,
   translate, union, toPts, islands, sliceMesh,
 } from "./geom";
 import { buildShell, bottomRadius, type TileSampler } from "./shell";
@@ -14,9 +14,10 @@ import { FEET, iceShell, sculptIceCream, type ConeFrame } from "./iceCream";
 import { overCone } from "./iceCreamModels";
 import { burgerStack, burgerWall, sculptBurger, type BurgerFrame } from "./burger";
 import { MACARON_RIM, macaronOutline, macaronStack, macaronWall, sculptMacaron, type MacaronFrame } from "./macaron";
-import { isBurger, isIceCream, isPlant } from "./starters";
+import { isBurger, isIceCream, isPlant, isPuff } from "./starters";
 import { shapePaths } from "./shapes";
-import { textPaths } from "./fonts";
+import { missingChars, textPaths } from "./fonts";
+import { fromBelow, layoutUnderside, shadeOf, type Ink, type UnderItem } from "./underside";
 import { colorOf, isCutout, visibleLayers } from "./colors";
 import { MX_STROKE, mxAngle } from "./cherryMx";
 import { keychain } from "./keychain";
@@ -57,6 +58,8 @@ export interface Model {
   /** how much the shape was auto-grown (1 = not at all) */
   grown: number;
   feet: Paths;
+  /** lettering on the base: letters left cut in, and the colours set into it */
+  engraving: { open: Paths; inks: Ink[] };
   magnet: Paths;
   /** picture → mm mapping (see artToMm), null without a flat picture */
   artMap: number[] | null;
@@ -490,11 +493,20 @@ export function buildModel(inp: BuildInput): Model {
   }
 
   /* ---------- text polygons ---------- */
-  const textGeo: Model["texts"] = [];
+  const textGeo: Model["texts"] = [], underItems: UnderItem[] = [];
+  const checkChars = (font: Font, family: string, text: string) => {
+    const lost = missingChars(font, text);
+    if (lost.length) warnings.push(`The font ${family} has no ${lost.slice(0, 4).map((c) => `“${c}”`).join(", ")}, so ${lost.length > 1 ? "they were" : "it was"} left out. Try another font.`);
+  };
   for (const t of d.texts) {
     const font = fonts.get(t.font);
     if (!font || !t.text.trim()) continue;
+    checkChars(font, t.font, t.text);
     let p = textPaths(font, t.font, t.text, t.size, t.spacing, t.curve);
+    if (t.surface === "underside") underItems.push({
+      text: t.text, letters: p, size: t.size, inlay: !!t.inlay, color: t.color, mark: t.mark ?? "none", markColor: t.haloColor, markSize: t.halo,
+      place: (q) => fromBelow(translate(rotate(q, t.rot), t.x, t.y)),
+    });
     p = rotate(p, t.rot);
     p = translate(p, t.x, t.y);
     const halo = t.halo > 0 ? subtract(offset(p, t.halo), p) : [];
@@ -690,7 +702,6 @@ export function buildModel(inp: BuildInput): Model {
   if (!fitsLid) warnings.push("The keycap pokes outside the button top — make the shape bigger or move the switch.");
 
   /* ---------- underside engraving + feet ---------- */
-  const under: Paths[] = [];
   // keep engraving and feet on the flat part of the underside
   const profile = drink ? (x: number, y: number, z: number) => cupRelief(d.sculpt.cup, z / shellH, wall, Math.atan2(y, x))
     : isIceCream(d.starter) ? iceShell(d.starter, frame, d.sculpt).relief
@@ -708,12 +719,14 @@ export function buildModel(inp: BuildInput): Model {
   if (drink) parts.push(...sculptDrink(d, bounds(lidOutline)!.w / 2, artTop, ob.w / 2, shellH, wall, bowl!));
   const taper = Math.max(0, -(profile?.(ob.w / 2, 0, 0) ?? 0)) + (bowl?.depth ?? 0);
   const engraveZone = offset(outline, -Math.max(1.6, bottomRadius(d.shell.softBottom, shellH, wall, floor) + taper + 0.6));
-  const underTexts = textGeo.filter((t) => t.surface === "underside").map((t) => mirrorX(t.paths));
-  if (d.under.text.trim()) {
-    const f = fonts.get(d.under.font);
-    if (f) under.push(mirrorX(translate(textPaths(f, d.under.font, d.under.text, d.under.size, 0.3, 0), mech[0], mech[1])));
+  const u = d.under, underFont = u.text.trim() ? fonts.get(u.font) : undefined;
+  if (underFont) {
+    checkChars(underFont, u.font, u.text);
+    underItems.push({
+      ...u, letters: textPaths(underFont, u.font, u.text, u.size, u.spacing, u.curve),
+      place: (q) => fromBelow(translate(rotate(q, u.rot), u.x, u.y), mech[0], mech[1]),
+    });
   }
-  for (const p of underTexts) under.push(p);
   let feet: Paths = [];
   if (d.under.feet) {
     const ring = mainContour(offset(outline, -6.5 - taper));
@@ -727,7 +740,10 @@ export function buildModel(inp: BuildInput): Model {
       }
     }
   }
-  let recess = intersect(union(under.flat().length ? union(under.flat()) : [], feet), engraveZone);
+  const base = layoutUnderside(underItems.filter((t) => t.letters.length), engraveZone);
+  notes.push(...base.notes);
+  warnings.push(...base.warnings);
+  let recess = intersect(union(base.cut, feet), engraveZone);
   if (area(recess) < 0.05) recess = [];
 
   /* ---------- shell ---------- */
@@ -740,8 +756,26 @@ export function buildModel(inp: BuildInput): Model {
     recess = subtract(recess, keepOut);
     feet = subtract(feet, keepOut);
   }
+  const recessDepth = Math.min(u.feet && !base.cut.length ? 0.9 : u.depth, floor - .4);
+  const engraving: Model["engraving"] = { open: [], inks: [] };
+  if (recessDepth > .1 && recess.length) {
+    // The socket is a solid of its own that reaches down to the bed. Start it
+    // inside the floor instead, or it fills whatever is cut out below it.
+    const socket = parts.find((p) => p.key === "socket");
+    if (socket) {
+      const z = socket.geo.attributes.position;
+      for (let i = 0; i < z.count; i++) z.setZ(i, Math.max(z.getZ(i), recessDepth));
+    }
+    const open = subtract(recess, feet);
+    engraving.open = intersect(base.open, open);
+    engraving.inks = base.inks.map((k) => ({ ...k, paths: intersect(k.paths, open) })).filter((k) => area(k.paths) > .02);
+    engraving.inks.forEach((k, i) => {
+      const geo = letterPrism(k.paths, recessDepth);
+      if (geo) parts.push({ key: `under-${k.kind}-${i}`, name: `${k.kind === "ink" ? "Base text" : "Base highlight"} “${k.text.slice(0, 12)}”`, geo, color: k.color, stage: "shell", print: true });
+    });
+  }
   const shell = buildShell(outline, {
-    bowl, rolledLip: drink, band: drink && d.sculpt.rim ? (d.sculpt.mugPattern === "Drips" ? 2.4 : 1.35) : 0,
+    bowl, rolledLip: drink, band: d.sculpt.rim && isPuff(d.starter) ? 1.8 : drink && d.sculpt.rim ? (d.sculpt.mugPattern === "Drips" ? 2.4 : 1.35) : 0,
     inner: d.starter || picture ? cavity : undefined,
     // Overlap the solid outer socket wall slightly so rounding during
     // export cannot leave a slit. Stop .02 mm below the rim to avoid
@@ -752,7 +786,7 @@ export function buildModel(inp: BuildInput): Model {
     // The slim rim hidden under a capping scoop has room for a small round only.
     soft: frame.hood === undefined ? d.shell.soft : Math.min(d.shell.soft, .6), softBottom: d.shell.softBottom,
     tabPocket: magnet.length ? { contour: magnet[0], depth: 2.1 } : undefined,
-    recess, recessDepth: d.under.feet && !under.length ? 0.9 : d.under.depth,
+    recess, recessDepth,
     lining: d.shell.cover === "full" ? null : { at: d.shell.cover, rows: d.shell.coverRows },
     tile, rows: d.shell.custom.rows, relief: profile, detail: d.shell.detail,
     // The cone surface already leaves a safe wall around the bore and socket.
@@ -763,8 +797,11 @@ export function buildModel(inp: BuildInput): Model {
   });
   const shellColor = d.starter === "egg" && d.sculpt.pan ? d.colors.trim : d.colors.shell;
   if (shell) {
-    if (shell.band) parts.push({ key: "sculpt-rim", name: "Cup rim", geo: shell.band, color: d.colors.trim, stage: "shell", print: true });
+    if (shell.band) parts.push({ key: "sculpt-rim", name: drink ? "Cup rim" : "Coloured rim", geo: shell.band, color: d.colors.trim, stage: "shell", print: true });
     parts.push({ key: "shell", name: "Shell", geo: shell.body, color: shellColor, stage: "shell", print: true });
+    // Letters cut into one colour hardly show on screen, so line the cut with its shadow.
+    const shade = engraving.open.length ? extrude(engraving.open, .02, recessDepth - .03, 0) : null;
+    if (shade) parts.push({ key: "under-shade", name: "Engraving shadow", geo: shade, color: shadeOf(shellColor), stage: "shell", print: false });
   }
 
   /* ---------- keychain charm ---------- */
@@ -799,7 +836,7 @@ export function buildModel(inp: BuildInput): Model {
     ab.h = Math.max(ab.h, box.max.y - box.min.y);
   }
   return {
-    parts, outline, lidOutline, cavity, lidColor, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, magnet, artMap: artGeo?.map ?? null,
+    parts, outline, lidOutline, cavity, lidColor, regions, texts: textGeo, mech, mechAngle: mechA, socketFoot, charm, feet, engraving, magnet, artMap: artGeo?.map ?? null,
     dims: { dome, plateZ, floorZ, guideH: d.fit.guide ? guideH : 0, travel: d.fit.travel, shellH, lidZ, lidT, top: topZ, w: ab.w, d: ab.h }, warnings, notes, grown,
   };
 }

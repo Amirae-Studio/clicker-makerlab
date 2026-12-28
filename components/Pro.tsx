@@ -2,7 +2,9 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { Check, Crown, Loader2, Store } from "lucide-react";
 import { AccessContext, type Access, type Offer, type Plan } from "@/lib/host";
-import { describeUse, type ProUse } from "@/lib/pro";
+import { describeUse, isProFeature, isProStarter, isProTexture, type ProUse } from "@/lib/pro";
+import { TEXTURES } from "@/lib/shell";
+import { STARTER_GROUPS } from "@/lib/starters";
 import { Btn, cx } from "./ui";
 
 /** Marks a Pro feature. Shown only to people who don't have Pro. */
@@ -51,10 +53,11 @@ export function useProGate(onError: (message: string) => void) {
 
 const FEATURES = [
   "Every ready-made clicker in the starter kit",
-  "3D characters and the ice cream builder",
-  "All wall patterns, or make your own",
-  "A secret message engraved underneath",
-];
+  STARTER_GROUPS.some(g => g.ids.some(isProStarter)) && "Every 3D clicker, ready to customise",
+  TEXTURES.some(t => isProTexture(t.id)) && (isProTexture("custom") ? "All wall patterns, or make your own" : "All wall patterns"),
+  isProFeature("message") && "Your own text on the base, in any colour",
+  isProFeature("feet") && "Dimples for rubber feet",
+].filter(f => f !== false);
 
 const Price = ({ offer }: { offer: Offer }) => <>{offer.was && <s className="font-medium opacity-60">{offer.was}</s>}<span>{offer.price}</span></>;
 

@@ -1,0 +1,31 @@
+{
+  "free": {
+    "starters": [
+      "tulip",
+      "pricklypear",
+      "icecream",
+      "melted",
+      "duck",
+      "paw",
+      "egg",
+      "mushroom",
+      "heart",
+      "tree"
+    ],
+    "textures": [
+      "fluted",
+      "scallop",
+      "swirl",
+      "rings",
+      "knurl",
+      "bubbles",
+      "bricks",
+      "quilt",
+      "zigzag",
+      "waves",
+      "pleats",
+      "honeycomb"
+    ],
+    "features": []
+  }
+}

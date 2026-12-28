@@ -136,7 +136,8 @@ export async function export3mf(parts: Part[], bedW: number, bedD: number, title
 export async function exportStlZip(parts: Part[], twemoji = false): Promise<Blob> {
   const zip = new JSZip();
   if (twemoji) zip.file("Twemoji.txt", TWEMOJI_CREDIT);
-  for (const g of printGroups(parts)) {
+  // An STL has no colours. Leave the letters out, so they print as an engraving.
+  for (const g of printGroups(parts.filter((p) => !p.key.startsWith("under-ink-")))) {
     const tris: number[] = [];
     let minZ = Infinity;
     const z = (v: number) => (g.flip ? -v : v);

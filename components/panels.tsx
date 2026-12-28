@@ -16,8 +16,9 @@ import type { Model } from "@/lib/build";
 import { Section, Slider, Toggle, Segmented, Tile, ColorPick, PaletteContext, PictureChoice, Btn, Fold, Note, Label, cx } from "./ui";
 import { starterColours, starterOptions } from "./StarterControls";
 import FontPicker from "./FontPicker";
+import { blends, inkOn, shadeOf, type Mark } from "@/lib/underside";
 import { ProBadge } from "./Pro";
-import { isProTexture } from "@/lib/pro";
+import { isProFeature, isProTexture } from "@/lib/pro";
 
 export type SetD = (f: (d: Design) => Design) => void;
 export interface PanelProps { d: Design; set: SetD; model: Model | null; art: Artwork | null }
@@ -215,6 +216,38 @@ export function PictureDetailsPanel({ d, set, art }: Pick<PanelProps, "d" | "set
 }
 
 /* ---------------- Lettering ---------------- */
+const baseColor = (d: Design, model: Model | null) => model?.parts.find((p) => p.key === "shell")?.color ?? d.colors.shell;
+
+interface UnderLook { inlay: boolean; color: string; mark: Mark; markColor: string; markSize: number }
+/** Colour choices for lettering on the base, shared by the Underside and Text panels. */
+function UnderStyle({ look, shell, onChange }: { look: UnderLook; shell: string; onChange: (p: Partial<UnderLook>) => void }) {
+  const behind = look.mark === "none" ? shell : look.markColor;
+  // Start from colours that can be read. Anyone can still pick others.
+  const setInlay = (inlay: boolean) => onChange({ inlay, ...(inlay && blends(look.color, behind) && { color: inkOn(behind) }) });
+  const setMark = (mark: Mark) => {
+    const markColor = blends(look.markColor, shell) ? inkOn(shell) : look.markColor, under = mark === "none" ? shell : markColor;
+    onChange({ mark, markColor, ...(look.inlay && blends(look.color, under) && { color: inkOn(under) }) });
+  };
+  return (
+    <>
+      <Label>Letters</Label>
+      <Segmented value={look.inlay ? "ink" : "cut"} onChange={(v) => setInlay(v === "ink")} options={[{ id: "cut", label: "Cut in" }, { id: "ink", label: "Coloured" }]} />
+      <Label>Highlight</Label>
+      <Segmented size="sm" value={look.mark} onChange={setMark} options={[{ id: "none", label: "None" }, { id: "outline", label: "Outline" }, { id: "label", label: "Label" }, { id: "base", label: "Base" }]} />
+      {(look.inlay || look.mark !== "none") && (
+        <div className="grid grid-cols-2 gap-2">
+          {look.inlay && <ColorPick label="Letters" value={look.color} onChange={(color) => onChange({ color })} />}
+          {look.mark !== "none" && <ColorPick label="Highlight" value={look.markColor} onChange={(markColor) => onChange({ markColor })} />}
+        </div>
+      )}
+      {(look.mark === "outline" || look.mark === "label") &&
+        <Slider label="Highlight width" unit="mm" min={0.4} max={4} step={0.1} def={D0.under.markSize} value={look.markSize} onChange={(markSize) => onChange({ markSize })} />}
+      {look.inlay && blends(look.color, behind) && <Note tone="warn">The letters are almost the same colour as what is behind them.</Note>}
+      {(look.inlay || look.mark !== "none") && <p className="text-xs text-ink-2">Colours sit flush in the first layers, so the base stays flat. STL files have no colours, so there the letters are cut in.</p>}
+    </>
+  );
+}
+
 export function newText(d: Design, i: number): TextItem {
   return {
     id: uid(), text: i === 0 ? "Hello" : "Text", font: "Fredoka", color: "#ffffff", size: Math.round(d.shape.size * 0.14),
@@ -222,7 +255,7 @@ export function newText(d: Design, i: number): TextItem {
   };
 }
 
-export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { selected: string | null; onSelect: (id: string | null) => void }) {
+export function LetteringPanel({ d, set, model, selected, onSelect }: PanelProps & { selected: string | null; onSelect: (id: string | null) => void }) {
   const texts = d.texts;
   const cur = texts.find((t) => t.id === selected) ?? texts[texts.length - 1];
   const upT = (id: string, p: Partial<TextItem>) => set((dd) => ({ ...dd, texts: dd.texts.map((t) => (t.id === id ? { ...t, ...p } : t)) }));
@@ -230,7 +263,7 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
   return (
     <>
       <Section title="Your text" action={<Btn variant="primary" onClick={add}><Plus className="size-4" />Add</Btn>}>
-        {d.starter && <Note>Lettering is engraved on the flat underside of this clicker. <ProBadge /></Note>}
+        {d.starter && <Note>Lettering goes on the flat underside of this clicker. {isProFeature("message") && <ProBadge />}</Note>}
         {texts.length === 0 && (
           <button type="button" onClick={add} className="w-full rounded-2xl border-2 border-dashed border-line-2 p-6 text-center text-sm text-muted hover:border-accent hover:text-ink">
             <span className="font-display text-2xl text-ink">Aa</span><br />Add your first words
@@ -254,8 +287,11 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
           <textarea value={cur.text} onChange={(e) => upT(cur.id, { text: e.target.value })} rows={2}
             className="w-full resize-none rounded-xl border border-line bg-panel px-3 py-2 text-base outline-none focus:ring-2 focus:ring-accent/40" style={{ fontFamily: `"${cur.font}"` }} />
           <FontPicker value={cur.font} onChange={(f) => upT(cur.id, { font: f })} />
-          {!d.starter && <Segmented value={cur.surface} onChange={(v) => upT(cur.id, { surface: v })} options={[{ id: "lid", label: "On the button" }, { id: "underside", label: <>Engraved below<ProBadge /></> }]} />}
-          {!d.starter && <div className="grid grid-cols-2 gap-2">
+          {!d.starter && <Segmented value={cur.surface} onChange={(v) => upT(cur.id, { surface: v })} options={[{ id: "lid", label: "On the button" }, { id: "underside", label: <>On the base{isProFeature("message") && <ProBadge />}</> }]} />}
+          {cur.surface === "underside" ? (
+            <UnderStyle shell={baseColor(d, model)} look={{ inlay: !!cur.inlay, color: cur.color, mark: cur.mark ?? "none", markColor: cur.haloColor, markSize: cur.halo }}
+              onChange={({ markColor, markSize, ...p }) => upT(cur.id, { ...p, ...(markColor && { haloColor: markColor }), ...(markSize !== undefined && { halo: markSize }) })} />
+          ) : <div className="grid grid-cols-2 gap-2">
             <ColorPick label="Letters" value={cur.color} onChange={(c) => upT(cur.id, { color: c })} />
             <ColorPick label="Outline" value={cur.haloColor} onChange={(c) => upT(cur.id, { haloColor: c })} />
           </div>}
@@ -267,8 +303,8 @@ export function LetteringPanel({ d, set, selected, onSelect }: PanelProps & { se
       )}
       {cur && (
         <Fold title="Text details">
-          {!d.starter && <Slider label="Outline" unit="mm" min={0} max={3} step={0.1} value={cur.halo} onChange={(v) => upT(cur.id, { halo: v })} />}
-          {!d.starter && <Slider label="Height" unit="mm" min={0.4} max={4} step={0.1} value={cur.height} onChange={(v) => upT(cur.id, { height: v })} />}
+          {cur.surface === "lid" && <Slider label="Outline" unit="mm" min={0} max={3} step={0.1} value={cur.halo} onChange={(v) => upT(cur.id, { halo: v })} />}
+          {cur.surface === "lid" && <Slider label="Height" unit="mm" min={0.4} max={4} step={0.1} value={cur.height} onChange={(v) => upT(cur.id, { height: v })} />}
           <Slider label="Letter spacing" unit="mm" min={-1} max={4} step={0.05} value={cur.spacing} onChange={(v) => upT(cur.id, { spacing: v })} />
           <Slider label="Left / right" unit="mm" min={-50} max={50} step={0.1} value={cur.x} onChange={(v) => upT(cur.id, { x: v })} />
           <Slider label="Down / up" unit="mm" min={-50} max={50} step={0.1} value={cur.y} onChange={(v) => upT(cur.id, { y: v })} />
@@ -314,7 +350,7 @@ function PatternPreview({ id }: { id: WallPattern }) {
   );
 }
 
-function TexturePreview({ id, src }: { id: Texture; src?: string }) {
+export function TexturePreview({ id, src }: { id: Texture; src?: string }) {
   const cells = useMemo(() => {
     if (id === "custom" || isWallPattern(id)) return [];
     const out: { x: number; y: number; v: number }[] = [];
@@ -329,7 +365,7 @@ function TexturePreview({ id, src }: { id: Texture; src?: string }) {
   );
   return (
     <svg viewBox="0 0 24 14" className="h-9 w-full overflow-hidden rounded-md" preserveAspectRatio="none">
-      {cells.map((c, k) => <rect key={k} x={c.x} y={c.y} width={1.05} height={1.05} fill={`hsl(18 22% ${44 + c.v * 46}%)`} />)}
+      {cells.map((c, k) => <rect key={k} x={c.x} y={c.y} width={1.05} height={1.05} fill={`hsl(18 22% ${(44 + c.v * 46).toFixed(1)}%)`} />)}
     </svg>
   );
 }
@@ -644,28 +680,37 @@ export function UndersidePanel({ d, set, model }: PanelProps) {
             <svg viewBox={`${-ob.x1 - 4} ${-ob.y1 - 4} ${ob.x1 - ob.x0 + 8} ${ob.y1 - ob.y0 + 8}`} className="h-36 w-full">
               {/* seen from below: mirrored left/right */}
               <g transform="scale(-1,1)">
-                <path d={toSvgD(model.outline)} fill={d.colors.shell} stroke="#0003" strokeWidth={0.5} />
+                <path d={toSvgD(model.outline)} fill={baseColor(d, model)} stroke="#0003" strokeWidth={0.5} />
                 {model.magnet.length > 0 && <path d={toSvgD(model.magnet)} fill="#0004" stroke="#0005" strokeWidth={.3} />}
                 {model.feet.length > 0 && <path d={toSvgD(model.feet)} fill="#0002" />}
+                {model.engraving.open.length > 0 && <path d={toSvgD(model.engraving.open)} fill={shadeOf(baseColor(d, model))} />}
+                {model.engraving.inks.map((k, i) => <path key={i} d={toSvgD(k.paths)} fill={k.color} />)}
               </g>
-              {u.text && <text x={-model.mech[0]} y={-model.mech[1]} fontSize={u.size} textAnchor="middle" dominantBaseline="middle" fill="#0006" style={{ fontFamily: `"${u.font}"` }}>{u.text}</text>}
             </svg>
           </div>
         )}
       </div>
-      <Section title="Secret message" hint="Engraved into the bottom. It reads the right way round when you flip the clicker." action={<ProBadge />}>
+      <Section title="Secret message" hint="Set into the bottom. It reads the right way round when you flip the clicker." action={isProFeature("message") && <ProBadge />}>
         {/* The draft keeps typing smooth while MakerLab confirms Pro. */}
-        <input value={draft ?? u.text} onChange={(e) => { setDraft(e.target.value); up({ text: e.target.value }); }} onBlur={() => setDraft(null)} placeholder="e.g. made with love ♥"
-          className="w-full rounded-xl border border-line bg-panel px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-accent/40" style={{ fontFamily: `"${u.font}"` }} />
+        <textarea rows={2} aria-label="Secret message" value={draft ?? u.text} onChange={(e) => { setDraft(e.target.value); up({ text: e.target.value }); }} onBlur={() => setDraft(null)} placeholder="e.g. made with love ♥"
+          className="w-full resize-none rounded-xl border border-line bg-panel px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-accent/40" style={{ fontFamily: `"${u.font}"` }} />
         <div className="flex flex-wrap gap-1.5">
           {["made with ♥", "2026", "for you", "click me"].map((w) => <button key={w} type="button" onClick={() => up({ text: w })} className="rounded-lg border border-line bg-panel px-2.5 py-1 text-xs hover:border-accent">{w}</button>)}
         </div>
         <FontPicker value={u.font} onChange={(f) => up({ font: f })} />
         <Slider label="Letter size" unit="mm" min={2} max={14} step={0.1} def={D0.under.size} value={u.size} onChange={(v) => up({ size: v })} />
-        <Slider label="Engrave depth" unit="mm" min={0.2} max={Math.max(0.3, u.floor - 0.4)} step={0.05} def={D0.under.depth} value={Math.min(u.depth, u.floor - 0.4)} onChange={(v) => up({ depth: v })} tip="How deep the letters are cut. It can't go deeper than the floor allows." />
+        <UnderStyle shell={baseColor(d, model)} look={u} onChange={up} />
+        <Slider label="Depth" unit="mm" min={0.2} max={Math.max(0.3, u.floor - 0.4)} step={0.05} def={D0.under.depth} value={Math.min(u.depth, u.floor - 0.4)} onChange={(v) => up({ depth: v })} tip="How deep the letters and colours go into the base. It can't go deeper than the floor allows." />
       </Section>
+      <Fold title="Position and spacing">
+        <Slider label="Left / right" unit="mm" min={-25} max={25} step={0.1} def={0} value={u.x} onChange={(x) => up({ x })} />
+        <Slider label="Down / up" unit="mm" min={-25} max={25} step={0.1} def={0} value={u.y} onChange={(y) => up({ y })} />
+        <Slider label="Rotate" unit="°" min={-180} max={180} def={0} value={u.rot} onChange={(rot) => up({ rot })} />
+        <Slider label="Bend" unit="°" min={-180} max={180} def={0} value={u.curve} onChange={(curve) => up({ curve })} />
+        <Slider label="Letter spacing" unit="mm" min={-1} max={4} step={0.05} def={D0.under.spacing} value={u.spacing} onChange={(spacing) => up({ spacing })} />
+      </Fold>
       <Section title="Base">
-        <Toggle label="Dimples for rubber feet" checked={u.feet} onChange={(v) => up({ feet: v })} tip="Four shallow 8 mm round pockets. Stick small rubber bumpers in them so the clicker doesn't slide on the desk." />
+        <Toggle label="Dimples for rubber feet" icon={isProFeature("feet") && <ProBadge />} checked={u.feet} onChange={(v) => up({ feet: v })} tip="Four shallow 8 mm round pockets. Stick small rubber bumpers in them so the clicker doesn't slide on the desk." />
         <Slider label="Floor thickness" unit="mm" min={1} max={4} step={0.1} def={D0.under.floor} value={u.floor} onChange={(v) => up({ floor: v })} tip="How thick the bottom of the shell is. Thicker = sturdier and allows deeper engraving." />
       </Section>
     </>

@@ -3,6 +3,7 @@ import { Shuffle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { applyChoice, bunColors, isChosen, pictureName, STARTER_MODELS } from "@/lib/starterModels";
 import {
+  PUFF_COLORS, puffInk, surprisePuff,
   CAKES, CAKE_CANDY, CAKE_EXTRAS, CAKE_TOPPERS, CUPCAKES, FROSTINGS, ICING, WRAPPERS, bakeCupcake,
   ACCESSORIES, BERRIES, BISCUITS, BLOOMS, BUNS, CACTI, CACTUS_FLOWERS, CACTUS_GREENS, CACTUS_POTS, CAPS, CHEESES, CONES, CONE_COLORS, CREAM_COLORS, DRIZZLE_COLORS,
   EXPRESSIONS, FLOWERS, FLOWER_COLORS, FLOWER_LEAVES, GLAZES, ICE_FLAVOURS, JAMS, PLANTS, POTS, SAUCES, SAUCE_COLORS, SCOOPS, STEMS, TOPPINGS, bakeMacaron,
@@ -18,6 +19,8 @@ const plant = { shell: "Pot", lid: "Soil", leaf: "Leaves" };
 const bloom = { ...plant, leaf: "Stem and leaves", accent: "Petals", trim: "Vase rim" };
 const cactus = { ...plant, leaf: "Cactus", accent: "Petals", cream: "Spines" };
 const mug = { leaf: "Flower centres", sprinkle: "Sculpt colour", shell: "Glaze", trim: "Rim and saucer trim", extra: "Saucer", accent: "Decoration" };
+const puff = { shell: "Shell", extra: "Second layer, accessory and confetti", trim: "Edge and rim", accent: "Cheeks and rainbow", sprinkle: "Gold details and confetti",
+  cream: "Highlights, wings and pearls", leaf: "Inner rainbow stripe", detail: "Face" };
 export const starterColours: Partial<Record<Starter, Palette>> = {
   tulip: { ...bloom, cream: "Flower centre" }, rose: bloom, cactus: { ...cactus, lid: "Soil or sand", extra: "Flower centre" },
   pricklypear: { ...cactus, cream: "Dots and centre" },
@@ -37,6 +40,7 @@ export const starterColours: Partial<Record<Starter, Palette>> = {
   cocoa: { ...mug, lid: "Hot chocolate", cream: "Whipped cream", detail: "Topping", wafer: "Marshmallows and icing" },
   cupcake: { shell: "Wrapper", lid: "Cake", cream: "Frosting", extra: "Second frosting", accent: "Fruit or candy", leaf: "Leaves or stem",
     wafer: "Cookie", trim: "Chocolate", detail: "Sprinkles or pearls", sprinkle: "Second sugar colour, stars, stripes or seeds" },
+  star: { ...puff, lid: "Star" }, heart: { ...puff, lid: "Heart" },
   macaron: { shell: "Lower biscuit", lid: "Upper biscuit", cream: "Filling and some sprinkles", extra: "Jam and berries", trim: "Drizzle and whipped cream", wafer: "Nuts, cocoa or gold leaf", accent: "Cherry, sprinkles and cheeks", sprinkle: "More sprinkles", leaf: "Cherry stalk", detail: "Face" },
   egg: { shell: "Egg white", lid: "Yolk", trim: "Pan", detail: "Face", accent: "Cheeks" },
   panic: { shell: "Housing", lid: "Button", cream: "Lettering and screws", accent: "Warning ring", detail: "Stripes and gasket" },
@@ -458,6 +462,44 @@ export function starterOptions(d: Design, set: SetD): StarterOptions {
         face(),
       ],
     };
+    case "star": case "heart": {
+      const layered = s.puffTop === "Layered", second = s.puffCharm !== "None" && s.puffCharm !== "Moon" && s.puffCharm !== "Star";
+      return {
+        looks: { title: "Looks", body: models("look") },
+        surprise: () => { const v = surprisePuff(); update(v.sculpt, v.colors); },
+        parts: [
+          { title: "Shape", body: <>
+            {models("shape")}
+            {tint(id === "star" ? "Star colour" : "Heart colour", PUFF_COLORS, "lid", v => ({ detail: puffInk(v) }))}
+            {tint("Shell colour", PUFF_COLORS, "shell", withLoop)}
+            <Toggle label="Coloured rim" checked={s.rim} onChange={rim => update({ rim })} />
+          </> },
+          { title: "Top", body: <>
+            {models("top")}
+            {layered && tint("Upper layer", PUFF_COLORS, "extra")}
+            <Slider label="Puffiness" unit="%" min={60} max={180} step={5} def={100} value={s.puffHeight} onChange={puffHeight => update({ puffHeight })} />
+          </> },
+          face(s.face !== "None" && <>
+            {tint("Cheeks", PUFF_COLORS, "accent")}
+            <Slider label="Face size" unit="%" min={70} max={130} step={5} def={100} value={s.faceSize} onChange={faceSize => update({ faceSize })} />
+          </>),
+          { title: "Edge", body: <>
+            {models("edge")}
+            {(s.puffEdge !== "None" || s.rim) && tint(s.puffEdge === "None" ? "Rim colour" : s.rim ? "Edge and rim colour" : "Edge colour", PUFF_COLORS, "trim")}
+          </> },
+          { title: "Accessory", body: <>
+            {models("charm")}
+            {second && !layered && tint("Accessory colour", PUFF_COLORS, "extra")}
+            {(s.puffCharm === "Crown" || s.puffCharm === "Moon" || s.puffCharm === "Star") && tint(s.puffCharm + " colour", PUFF_COLORS, "sprinkle")}
+          </> },
+          { title: "Confetti", body: <>
+            {models("bits")}
+            {s.puffBits !== "None" && <Slider label="How many" min={4} max={40} def={16} value={s.sprinkles} onChange={n => update({ sprinkles: Math.round(n) })} />}
+          </> },
+          { title: "Beside it", body: models("side") },
+        ],
+      };
+    }
     case "egg": return { parts: [
       { title: "Egg white", body: <>
         {models("white")}

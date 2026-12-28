@@ -196,6 +196,9 @@ export const STARTERS = {
   tree:  { name: "Snowy Pine", size: 62, shell: "#107955", lid: "#107955", background: "#d9f4e9" },
 } as const;
 export type Starter = keyof typeof STARTERS;
+/** The cushioned shapes, built in lib/puffs.ts. */
+export type Puff = "star" | "heart";
+export const isPuff = (id: string | null | undefined): id is Puff => id === "star" || id === "heart";
 export const STARTER_IDS = Object.keys(STARTERS) as Starter[];
 
 // Group by subject in the gallery. The full registry above also supports
@@ -214,6 +217,7 @@ export function starterDirection(starter: Starter): [number, number, number] {
     : isBurger(starter) ? [.17, Math.tan(BURGERS[starter].elevation * Math.PI / 180), 1]
     : isCollectible(starter) ? [.19, Math.tan(COLLECTIBLES[starter].elevation * Math.PI / 180), 1]
     : starter === "bun" || starter === "bunny" || starter === "cat" || starter === "mushroom" ? [0.17, 0.46, 1]
+    : isPuff(starter) ? [.07, 1, .52]
     : starter === "cupcake" ? [.2, .56, 1]
     : starter === "macaron" ? [.22, .5, 1] : starter === "latte" ? [.21, .76, 1] : starter === "cocoa" ? [.19, .55, 1] : starter === "panic" ? [0.22, 1, 0.85] : [0.14, 1, 0.46];
 }
@@ -331,7 +335,28 @@ export const ICING = { ...ICE_FLAVOURS, Vanilla: "#fff6e4", Strawberry: "#ff91b8
 export const CAKE_CANDY = { ...ICING, Indigo: "#5462c8", Lemon: "#ffce38" };
 export const CAKES = { Golden: "#efba76", Vanilla: ICING.Vanilla, Chocolate: ICING.Chocolate, "Red velvet": "#ab3540", Matcha: ICING.Matcha };
 
+export const PUFF_SHAPES = ["Classic", "Chubby", "Slender"] as const;
+export const PUFF_TOPS = ["Soft", "Quilted", "Gem", "Ripple", "Layered"] as const;
+export const PUFF_EDGES = ["None", "Stitches", "Pearls", "Rope"] as const;
+export const PUFF_CHARMS = ["None", "Bow", "Crown", "Flower", "Star", "Heart", "Moon", "Plaster"] as const;
+export const PUFF_BITS = ["None", "Dots", "Pearls", "Sprinkles", "Stars", "Hearts"] as const;
+export const PUFF_SIDES = ["None", "Wings", "Rainbow"] as const;
+export const PUFF_FACES = ["Happy", "Sleepy", "Joyful", "Wink", "Lovestruck", "Starry", "Excited", "Shy", "Grumpy", "Silly", "Minimal", "None"] as const;
+export const PUFF_COLORS = {
+  Cream: "#fff6e4", Butter: "#ffce43", Honey: "#ed9a28", Peach: "#ffb08a", Rose: "#ff8fb0", Cherry: "#e5344e", Lilac: "#c6a7ff", Grape: "#9571dd",
+  Sky: "#7cc4f5", Aqua: "#3fbccb", Mint: "#7fd6b8", Night: "#3b4784", Cocoa: "#80483f",
+} as const;
+
 export interface SculptOptions extends DrinkOptions {
+  puffShape: typeof PUFF_SHAPES[number];
+  puffTop: typeof PUFF_TOPS[number];
+  /** percent of the usual height, about 9 mm */
+  puffHeight: number;
+  puffEdge: typeof PUFF_EDGES[number];
+  puffCharm: typeof PUFF_CHARMS[number];
+  puffBits: typeof PUFF_BITS[number];
+  puffSide: typeof PUFF_SIDES[number];
+  faceSize: number;
   wrapper: typeof WRAPPERS[number];
   frosting: typeof FROSTINGS[number];
   icingHeight: number;
@@ -355,7 +380,7 @@ export interface SculptOptions extends DrinkOptions {
   dots: boolean;
   shoots: number;
   pointed: boolean;
-  face: typeof EXPRESSIONS[number] | typeof ICE_EXPRESSIONS[number];
+  face: typeof EXPRESSIONS[number] | typeof ICE_EXPRESSIONS[number] | typeof PUFF_FACES[number];
   cone: typeof CONES[number];
   scoop: typeof SCOOPS[number];
   sauce: typeof SAUCES[number];
@@ -413,6 +438,7 @@ export interface SculptOptions extends DrinkOptions {
 
 export const DEFAULT_SCULPT: SculptOptions = {
   ...DEFAULT_DRINK,
+  puffShape: "Classic", puffTop: "Soft", puffHeight: 100, puffEdge: "None", puffCharm: "None", puffBits: "None", puffSide: "None", faceSize: 100,
   wrapper: "Fluted", frosting: "Swirl", icingHeight: 100, cakeTopper: "None", cakeExtra: "None",
   flowerLook: 0, petalCount: 5,
   cactus: "barrel", playful: false, tufts: false, ribTwist: 0, cactusFlower: "Star", flowerSize: 100, sideFlower: false,
@@ -464,4 +490,58 @@ export function bakeCupcake(m: Cupcake) {
       accent: m.accent ?? ICING.Raspberry, sprinkle: m.sprinkle ?? CAKE_CANDY.Lemon, leaf: m.leaf ?? "#65bd78",
       trim: ICING.Cocoa, wafer: CAKES.Golden, detail: m.accent ?? ICING.Raspberry },
   };
+}
+
+/** Complete looks for the star and the heart. Colours repeat within a look to save filaments. */
+type PuffLook = {
+  shape?: SculptOptions["puffShape"]; top?: SculptOptions["puffTop"]; height?: number; edge?: SculptOptions["puffEdge"]; charm?: SculptOptions["puffCharm"];
+  bits?: SculptOptions["puffBits"]; count?: number; side?: SculptOptions["puffSide"]; rim?: boolean; face: typeof PUFF_FACES[number];
+  body: keyof typeof PUFF_COLORS; button: keyof typeof PUFF_COLORS; second?: keyof typeof PUFF_COLORS; trim?: keyof typeof PUFF_COLORS;
+  cheeks?: keyof typeof PUFF_COLORS; gold?: keyof typeof PUFF_COLORS; leaf?: keyof typeof PUFF_COLORS;
+};
+export const PUFF_LOOKS: Record<Puff, Record<string, PuffLook>> = {
+  star: {
+    Sunshine: { shape: "Chubby", edge: "Stitches", face: "Happy", body: "Honey", button: "Butter", gold: "Honey" },
+    "Mint nap": { shape: "Chubby", face: "Sleepy", charm: "Flower", body: "Mint", button: "Mint", second: "Cream" },
+    "Shooting star": { shape: "Chubby", side: "Rainbow", face: "Joyful", body: "Butter", button: "Butter", gold: "Cream", leaf: "Sky" },
+    "Night light": { top: "Soft", bits: "Stars", count: 14, charm: "Moon", face: "Sleepy", body: "Night", button: "Night", second: "Butter" },
+    Superstar: { shape: "Slender", top: "Gem", face: "Starry", rim: true, body: "Cherry", button: "Butter", trim: "Butter", cheeks: "Cherry" },
+    "Candy star": { shape: "Chubby", top: "Layered", bits: "Sprinkles", count: 24, face: "Excited", body: "Rose", button: "Rose", second: "Cream", cheeks: "Cherry", gold: "Sky" },
+    "Little angel": { shape: "Chubby", side: "Wings", edge: "Pearls", face: "Shy", body: "Sky", button: "Sky" },
+    "Pillow fort": { shape: "Chubby", top: "Quilted", charm: "Bow", face: "Wink", body: "Grape", button: "Lilac", second: "Rose", gold: "Grape" },
+  },
+  heart: {
+    "Sweet lilac": { edge: "Stitches", charm: "Bow", face: "Happy", body: "Grape", button: "Lilac", second: "Rose", gold: "Grape" },
+    "Ocean nap": { shape: "Chubby", top: "Ripple", face: "Sleepy", body: "Aqua", button: "Aqua" },
+    Lovestruck: { bits: "Hearts", count: 12, face: "Lovestruck", body: "Rose", button: "Cream", second: "Cherry", gold: "Rose", cheeks: "Cherry" },
+    "Ruby gem": { top: "Gem", rim: true, face: "None", body: "Cherry", button: "Cherry", trim: "Butter", height: 90 },
+    "Chocolate box": { shape: "Chubby", top: "Layered", edge: "Pearls", bits: "Sprinkles", count: 12, face: "Joyful", body: "Cocoa", button: "Cocoa", second: "Rose", gold: "Cream", cheeks: "Cherry" },
+    "Angel heart": { side: "Wings", face: "Shy", charm: "Star", body: "Rose", button: "Rose", cheeks: "Cherry" },
+    "Royal cushion": { top: "Quilted", edge: "Rope", charm: "Crown", face: "Wink", body: "Cherry", button: "Cherry", trim: "Butter", second: "Cream" },
+    "Get well": { charm: "Plaster", face: "Grumpy", edge: "Stitches", body: "Peach", button: "Cream", second: "Peach", trim: "Peach" },
+  },
+};
+/** Features are light on a dark button. */
+export const puffInk = (button: string) => luma(button) < 100 ? PUFF_COLORS.Cream : "#302132";
+export function bakePuff(m: PuffLook) {
+  const p = PUFF_COLORS, shell = p[m.body], lid = p[m.button];
+  return {
+    sculpt: { puffShape: m.shape ?? "Classic", puffTop: m.top ?? "Soft", puffHeight: m.height ?? 100, puffEdge: m.edge ?? "None", puffCharm: m.charm ?? "None",
+      puffBits: m.bits ?? "None", puffSide: m.side ?? "None", sprinkles: m.count ?? 16, rim: !!m.rim, face: m.face, faceSize: 100 } satisfies Partial<SculptOptions>,
+    colors: { shell, charm: shell, lid, detail: puffInk(lid), extra: p[m.second ?? "Rose"], trim: p[m.trim ?? "Cream"], accent: p[m.cheeks ?? "Rose"],
+      sprinkle: p[m.gold ?? "Butter"], cream: p.Cream, leaf: p[m.leaf ?? "Sky"] },
+  };
+}
+/** A random look, in colours that stand out from each other. */
+export function surprisePuff(random = Math.random) {
+  const pick = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)];
+  const names = Object.keys(PUFF_COLORS) as (keyof typeof PUFF_COLORS)[];
+  const button = pick(names), clear = (from: keyof typeof PUFF_COLORS) => names.filter(c => apart(PUFF_COLORS[c], PUFF_COLORS[from]) > 34);
+  const bits = random() < .45 ? pick(PUFF_BITS) : "None";
+  return bakePuff({
+    shape: pick(PUFF_SHAPES), top: pick(PUFF_TOPS), height: pick([85, 100, 115]), edge: pick(PUFF_EDGES), bits, count: pick([10, 16, 24]),
+    charm: random() < .6 ? pick(PUFF_CHARMS) : "None", side: random() < .25 ? pick(PUFF_SIDES) : "None", rim: random() < .3,
+    face: pick(PUFF_FACES), body: random() < .5 ? button : pick(names), button, second: pick(clear(button)), trim: pick(clear(button)),
+    cheeks: button === "Rose" || button === "Peach" ? "Cherry" : "Rose", gold: button === "Butter" || button === "Honey" ? "Cream" : "Butter",
+  });
 }

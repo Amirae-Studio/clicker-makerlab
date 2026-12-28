@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type Paths, type Pt, SC, toPts, offset, mainContour, resample, isOuter } from "./geom";
+import { type Paths, type Pt, SC, toPts, offset, mainContour, resample, isOuter, triangulateAll } from "./geom";
 import { easeAlong, isWallPattern, MAX_ASPECT, MAX_OVERHANG, outwardRoom, WALL_PATTERNS, type WallPattern } from "./wallPatterns";
 
 /** Surface textures that can be sculpted into the outside wall of the shell. */
@@ -262,10 +262,8 @@ class Mesh {
   }
   /** Fill a flat polygon (with holes) at height z, facing up or down. */
   cap(contour: [number, number][], holes: [number, number][][], z: number, up: boolean) {
-    const v2 = contour.map(([x, y]) => new THREE.Vector2(x, y));
-    const h2 = holes.map((h) => h.map(([x, y]) => new THREE.Vector2(x, y)));
     const all = [...contour, ...holes.flat()];
-    const faces = closeCap(THREE.ShapeUtils.triangulateShape(v2, h2), [contour, ...holes]);
+    const faces = closeCap(holes.length > 1 ? triangulateAll(contour, holes) : THREE.ShapeUtils.triangulateShape(vectors(contour), holes.map(vectors)), [contour, ...holes]);
     const turn = ([i, j, k]: number[]) => {
       const a = all[i], b = all[j], c = all[k];
       return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -288,6 +286,7 @@ class Mesh {
   }
 }
 
+const vectors = (ring: [number, number][]) => ring.map(([x, y]) => new THREE.Vector2(x, y));
 const snap = (v: number) => Math.round(v * SC) / SC;
 
 /** How far a quarter-round of radius r has come in at height z above where it starts. */

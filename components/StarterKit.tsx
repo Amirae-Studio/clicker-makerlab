@@ -1,9 +1,10 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, ChevronDown, Loader2, Plus, Trash2 } from "lucide-react";
 import { KIT_CATEGORIES, type KitCategory, type KitItem, type KitProject, type Project } from "@/lib/starterKits";
-import { loadPack, MAKERLAB_BUILD } from "@/lib/assets";
+import { asset, canAuthor, loadPack, MAKERLAB_BUILD } from "@/lib/assets";
 import { createPreviewRenderer } from "@/lib/clickerPreview";
 import type { Model } from "@/lib/build";
 import { useModel } from "./useModel";
@@ -42,8 +43,31 @@ function PreviewBuilder({ project, onBuilt }: {
   return null;
 }
 
+const GALLERIES: { id: Gallery; label: string; image: string }[] = [
+  { id: "models", label: "3D clickers", image: "/starters/burger.png" },
+  { id: "kit", label: "Picture clickers", image: "/options/type-fitted.webp" },
+];
+
+/** One switch with a small picture of each kind. The filled thumb slides to the kind on show. */
+function GalleryToggle({ value, onChange }: { value: Gallery; onChange: (gallery: Gallery) => void }) {
+  return (
+    <div role="group" aria-label="Kind of clicker" className="relative grid grid-cols-2 rounded-2xl bg-sunk p-1">
+      <span aria-hidden className="absolute rounded-xl bg-accent shadow-soft transition motion-reduce:transition-none"
+        style={{ inset: 4, right: "50%", transform: value === "kit" ? "translateX(100%)" : undefined }} />
+      {GALLERIES.map(({ id, label, image }) => (
+        <button key={id} type="button" aria-pressed={value === id} onClick={() => onChange(id)}
+          className={cx("relative flex h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-1.5 text-[12.5px] font-bold transition-colors",
+            value === id ? "text-white" : "text-ink-2 hover:text-ink")}>
+          <Image src={asset(image)} alt="" width={36} height={30} unoptimized className="h-[30px] w-9 shrink-0 object-contain" />
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function StarterKit({ gallery, setGallery, model, project, onProject }: Props) {
-  const editable = !MAKERLAB_BUILD && process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  const editable = canAuthor();
   const [items, setItems] = useState<KitItem[] | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -192,15 +216,12 @@ export default function StarterKit({ gallery, setGallery, model, project, onProj
   return (
     <fieldset className="min-w-0 space-y-3" disabled={pending}>
       {next && <PreviewBuilder project={next} onBuilt={onBuilt} />}
-      <Segmented<Gallery> size="sm" value={gallery} onChange={next => {
+      <GalleryToggle value={gallery} onChange={next => {
         if (next === gallery) return;
         setItems(null);
         setError("");
         setGallery(next);
-      }} options={[
-        { id: "models", label: "3D clickers" },
-        { id: "kit", label: "Picture clickers" },
-      ]} />
+      }} />
       {editable && (
         <div className="rounded-xl border border-dashed border-line-2 px-3">
           <button type="button" aria-expanded={adding} onClick={() => setAdding(!adding)} className="flex w-full items-center gap-2 py-2 text-left text-xs font-semibold text-ink-2 hover:text-ink">

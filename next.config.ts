@@ -21,7 +21,7 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default function config(phase: string) {
+export default function config(phase: string): NextConfig {
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
     // Serve individual SVGs locally without bundling the whole collection into the editor.
     const source = join(process.cwd(), "node_modules/twemoji-svg/dist");
@@ -36,5 +36,7 @@ export default function config(phase: string) {
       if (!existing || existing.mtimeMs < statSync(from).mtimeMs) copyFileSync(from, to);
     }
   }
-  return nextConfig;
+  // Files named *.dev.tsx and *.dev.ts are authoring tools. Other builds don't see them, so they can't be published.
+  return phase === PHASE_DEVELOPMENT_SERVER
+    ? { ...nextConfig, pageExtensions: ["dev.tsx", "dev.ts", "tsx", "ts", "jsx", "js"] } : nextConfig;
 }

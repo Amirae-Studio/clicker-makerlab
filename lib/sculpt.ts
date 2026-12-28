@@ -3,7 +3,7 @@ import { bounds, circle, extrude, mergeSimple, offset, scale, solid, transform, 
 import type { Part } from "./build";
 import type { Design } from "./types";
 import { collectibleProfile, sculptCollectible } from "./collectibles";
-import { isPlant, isCollectible, type Burger, type IceCream, type Starter } from "./starters";
+import { isPlant, isCollectible, isPuff, type Burger, type IceCream, type Starter } from "./starters";
 
 import { contour, pillow, bead, cord, tau, mould, ovalSection, crownHeight, type XY, type XYZ } from "./sculptPrimitives";
 import { potProfile, sculptPlant } from "./plants";
@@ -11,17 +11,7 @@ import type { Drink } from "./drinks";
 import { cupcakeWall, sculptCupcake } from "./cupcake";
 import { macaronBore } from "./macaron";
 import { padOutline, sculptCharacter, stemRelief } from "./characters";
-
-function star() {
-  const points: XY[] = [];
-  for (let i = 0; i < 5; i++) {
-    const a = i * tau / 5;
-    for (const [x, y] of [[5.1, 19], [0, 22.8], [-5.1, 19], [-9.3, 12.8]]) {
-      points.push([x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)]);
-    }
-  }
-  return contour(points);
-}
+import { puffOutline, sculptPuff, starOutline } from "./puffs";
 
 const boughs = [
   { y: -14, w: 24, h: 12, rise: 7 },
@@ -36,16 +26,13 @@ function bough({ y, w, h }: typeof boughs[number]) {
 
 function footprint(id: Starter): Paths {
   switch (id) {
-    case "star": return star();
-    case "heart": return contour([[0, 11.8], [-6, 16.7], [-13, 17.3], [-19, 13.2], [-21, 5.3],
-      [-18, -4.4], [-10, -13.3], [0, -19.3], [10, -13.3], [18, -4.4], [21, 5.3], [19, 13.2], [13, 17.3], [6, 16.7]]);
-    case "tree": return solid(union(boughs.flatMap(bough), transform(star(), (x, y) => [x * .39, 22 + y * .39])));
+    case "tree": return solid(union(boughs.flatMap(bough), transform(starOutline(), (x, y) => [x * .39, 22 + y * .39])));
     default: return circle(0, 0, 20, 160);
   }
 }
 
 export function starterOutline(id: Starter, size: number, inset: number, options: Design["sculpt"]) {
-  const shape = id === "paw" ? padOutline(options.pad) : footprint(id), box = bounds(shape)!;
+  const shape = id === "paw" ? padOutline(options.pad) : isPuff(id) ? puffOutline(id, options.puffShape) : footprint(id), box = bounds(shape)!;
   if (id === "macaron") size *= macaronBore(options);
   const lid = scale(shape, (size - 2 * inset) / Math.max(box.w, box.h));
   return { lid, shell: offset(lid, inset) };
@@ -74,6 +61,7 @@ export function wallProfile(id: Starter | null, h: number, wall: number, options
 
 export function sculpt(id: Exclude<Starter, IceCream | Burger | Drink | "macaron">, lid: Paths, top: number, shellH: number, shellRadius: number, wall: number, d: Design) {
   if (id === "cupcake") return sculptCupcake(bounds(lid)!.w / 2, top, d);
+  if (isPuff(id)) return sculptPuff(id, lid, top, shellH, wall, d);
   if (isPlant(id)) return sculptPlant(id, bounds(lid)!.w / 2, top, d, shellH, shellRadius, wall);
   if (isCollectible(id)) return sculptCollectible(id, lid, top, shellH, d);
   if (id === "paw" || id === "egg" || id === "panic" || id === "cat" || id === "mushroom")
@@ -89,13 +77,13 @@ export function sculpt(id: Exclude<Starter, IceCream | Burger | Drink | "macaron
   const z = top - .3;
   const domes = id === "tree"
     ? boughs.map(t => pillow(transform(bough(t), local), local(0, t.y), z, t.rise * k, "cushion"))
-    : [pillow(lid, local(0, 0), z, k * ({ star: 14.7, heart: 15.6, bun: 19.6, bunny: 17.2 })[id],
-      id === "bun" ? "bao" : id === "star" ? "cushion" : id)];
+    : [pillow(lid, local(0, 0), z, k * ({ bun: 19.6, bunny: 17.2 })[id],
+      id === "bun" ? "bao" : id)];
   add("crown", "Sculpted crown", colors.lid, mergeSimple(domes));
 
   // Place details against the triangles of the curved cap. The strokes
   // sink partway into it so the slicer sees a continuous, attached part.
-  const heightAt = id === "tree" || id === "star" || id === "heart" ? crownHeight(domes, top) : () => top;
+  const heightAt = id === "tree" ? crownHeight(domes, top) : () => top;
   const surface = (x: number, y: number, lift = 0): XYZ => {
     const xy = local(x, y);
     return [...xy, heightAt(...xy) + lift * k];
@@ -120,7 +108,7 @@ export function sculpt(id: Exclude<Starter, IceCream | Burger | Drink | "macaron
       return drift;
     });
     add("snow", "Snow", colors.cream, mergeSimple(snow));
-    const goldShape = transform(star(), (x, y) => local(x * .35, 22 + y * .35));
+    const goldShape = transform(starOutline(), (x, y) => local(x * .35, 22 + y * .35));
     const gold = mergeSimple([extrude(goldShape, 8.8 * k, z, .7 * k),
       pillow(goldShape, local(0, 22), z + 8 * k, 5 * k, "cushion")]);
     const ornaments = (points: XY[]) => points.map(([x, y]) => dot(x, y, 2, 2, 2.15, .2));

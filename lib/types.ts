@@ -1,7 +1,8 @@
 import { CLASSIC_COCOA, CLASSIC_COFFEE, isDrink, pourDrink } from "./drinks";
-import { CUPCAKES, bakeCupcake, FLOWER_POTS, FLOWERS, flowerPreset, isFlower, CACTI, CACTUS_FLOWERS, CACTUS_POTS, cactusPreset, isPlant, POTS, PLANTS, GLAZES, BURGERS, COLLECTIBLES, CREAM_COLORS, DRIZZLE_COLORS, ICE_CREAMS, JAMS, isBurger, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, SCOOPS, STARTERS, STARTER_IDS, type Starter } from "./starters";
+import { bakePuff, isPuff, PUFF_LOOKS, CUPCAKES, bakeCupcake, FLOWER_POTS, FLOWERS, flowerPreset, isFlower, CACTI, CACTUS_FLOWERS, CACTUS_POTS, cactusPreset, isPlant, POTS, PLANTS, GLAZES, BURGERS, COLLECTIBLES, CREAM_COLORS, DRIZZLE_COLORS, ICE_CREAMS, JAMS, isBurger, isCollectible, isIceCream, DEFAULT_SCULPT, type SculptOptions, SCOOPS, STARTERS, STARTER_IDS, type Starter } from "./starters";
 import type { ShapeId } from "./shapes";
 import type { Texture } from "./shell";
+import type { Mark } from "./underside";
 
 /** Engine settings passed to image-to-svg. */
 export interface TraceOpts {
@@ -61,6 +62,8 @@ export interface TextItem {
   halo: number; haloColor: string;
   surface: "lid" | "underside";
   curve: number; // arc bend in degrees (0 = straight)
+  /** underside only: fill the letters with their colour, and what to colour around them (`haloColor`, `halo` mm wide) */
+  inlay?: boolean; mark?: Mark;
 }
 
 export type Mechanism = "dome" | "stem";
@@ -97,7 +100,13 @@ export interface Design {
     base: boolean };
   mech: { kind: Mechanism; auto: boolean; x: number; y: number };
   charm: { on: boolean; angle: number; ring: number; hole: number; thick: number; lift: number };
-  under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number };
+  under: { text: string; font: string; size: number; depth: number; feet: boolean; floor: number;
+    /** letters filled with their own colour instead of left cut in */
+    inlay: boolean; color: string;
+    /** a colour around the letters, reaching markSize mm past them */
+    mark: Mark; markColor: string; markSize: number;
+    /** position as seen from below, from the middle of the switch */
+    x: number; y: number; rot: number; spacing: number; curve: number };
   fit: { mxClearance: boolean; travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
   bed: string;
 }
@@ -119,7 +128,8 @@ export const DEFAULT_DESIGN: Design = {
   relief: { style: "steps", height: 0.6, step: 0.3, lid: 3, edgeLid: 6.83, stemPad: true, bevel: 0.6, inset: 0, base: true },
   mech: { kind: "stem", auto: true, x: 0, y: 0 },
   charm: { on: false, angle: 35, ring: 5, hole: 2.4, thick: 4, lift: 1 },
-  under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2 },
+  under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2,
+    inlay: false, color: "#1f2937", mark: "none", markColor: "#fbbf24", markSize: 1.2, x: 0, y: 0, rot: 0, spacing: 0.3, curve: 0 },
   fit: { mxClearance: false, travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: true, guide: true, guideWall: 1.6, guideDepth: 3, autoGrow: true, preset: "standard" },
   bed: "a1",
 };
@@ -180,6 +190,8 @@ export function migrateDesign(j: Partial<Design> | undefined): Design {
   d.sculpt.lean = Math.max(0, Math.min(16, d.sculpt.lean));
   d.sculpt.mallows = Math.round(Math.max(0, Math.min(14, d.sculpt.mallows)));
   d.sculpt.icingHeight = Math.max(70, Math.min(135, d.sculpt.icingHeight));
+  d.sculpt.puffHeight = Math.max(60, Math.min(180, d.sculpt.puffHeight));
+  d.sculpt.faceSize = Math.max(70, Math.min(130, d.sculpt.faceSize));
   d.sculpt.sprinkles = Math.round(Math.max(0, Math.min(60, d.sculpt.sprinkles)));
   // A macaron used to have sprinkles only, and no choice of topping.
   if (d.starter === "macaron" && !j.sculpt?.garnish) d.sculpt.garnish = d.sculpt.sprinkles ? "Sprinkles" : "None";
@@ -212,7 +224,8 @@ export const starterFit = (id: Starter) => id === "burger" || id === "macaron" ?
 
 export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
   const preset = isDrink(id) ? pourDrink(id === "latte" ? CLASSIC_COFFEE["House latte"] : CLASSIC_COCOA["House cocoa"])
-    : id === "cupcake" ? bakeCupcake(CUPCAKES["Cherry swirl"]) : id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id) : null;
+    : id === "cupcake" ? bakeCupcake(CUPCAKES["Cherry swirl"]) : id === "cactus" ? cactusPreset("barrel") : isFlower(id) ? flowerPreset(id)
+    : isPuff(id) ? bakePuff(PUFF_LOOKS[id][id === "star" ? "Sunshine" : "Sweet lilac"]) : null;
   const plant = isPlant(id) ? PLANTS[id] : null;
   const { size, shell, lid } = STARTERS[id];
   const d = DEFAULT_DESIGN;
@@ -244,6 +257,6 @@ export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
       softBottom: isDrink(id) ? 2.4 : id === "cupcake" ? .8 : id === "turtle" ? 2 : id === "macaron" ? .4 : id === "egg" || id === "paw" ? 4 : 1.6 },
     charm: { ...d.charm, on: loop, angle: id === "paw" ? -90 : id === "bun" || id === "bunny" || id === "icecream" ? 165 : 90,
       ring: 4.4, lift: id === "icecream" ? 1 : id === "melted" ? .5 : character || id === "macaron" ? .65 : 1 },
-    fit: { ...d.fit, mxClearance: !!plant || !!character || isDrink(id) || id === "cupcake" || id === "macaron", guide: false, ...starterFit(id) },
+    fit: { ...d.fit, mxClearance: !!plant || !!character || isDrink(id) || isPuff(id) || id === "cupcake" || id === "macaron", guide: false, ...starterFit(id) },
   };
 }

@@ -1,18 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { canEdit } from "../../../lib/localOnly";
 import { readKitItem, type KitItem } from "../../../lib/starterKits";
 
 const folder = join(process.cwd(), "starter-kits");
-
-// These temporary authoring controls modify the checkout. Never enable them on a public build.
-function canEdit(request: Request) {
-  const host = request.headers.get("host");
-  const origin = request.headers.get("origin");
-  return process.env.NODE_ENV === "development" && !!host &&
-    /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host) &&
-    (origin === `http://${host}` || origin === `https://${host}`);
-}
 
 async function files() {
   try {
