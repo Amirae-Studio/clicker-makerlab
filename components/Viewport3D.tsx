@@ -1,5 +1,6 @@
 "use client";
-import { Canvas, useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
+import { SceneCanvas } from "./SceneCanvas";
 import { OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
@@ -51,8 +52,8 @@ const VIEWS = {
 type ViewId = keyof typeof VIEWS;
 /** the camera view each tool uses; tools that share a view don't move the camera between them */
 const FOCUS: Record<string, ViewId> = {
-  art: "top", colors: "top", text: "top",
-  shape: "shell", shell: "shell", charm: "shell",
+  starters: "top", art: "top", text: "top",
+  shape: "shell", shell: "shell", pattern: "shell", charm: "shell",
   under: "under",
   switch: "inside", fit: "inside",
 };
@@ -60,7 +61,7 @@ const FOCUS: Record<string, ViewId> = {
 const IN_HAND: [number, number, number] = [-0.12, 1, 0.62];
 const OVERVIEW: [number, number, number] = [0.42, 0.55, 0.72];
 /** clicking a part in 3D opens the tool that edits it */
-const OPENS: Record<string, string> = { shell: "shell", band: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "art", "lid-under": "art", "lid-look": "art", skirt: "art", riser: "art" };
+const OPENS: Record<string, string> = { shell: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "art", "lid-under": "art", "lid-look": "art", riser: "art" };
 
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?(?:-under)?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
@@ -70,7 +71,7 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen }:
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => (p.members ?? [ak]).some((m) => m.piece === q.piece && m.idx === q.idx)));
-  const tool = p.key.startsWith("sculpt-") ? "colors" : OPENS[p.key];
+  const tool = p.key.startsWith("sculpt-") ? "starters" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
   return (
     <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
@@ -145,7 +146,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
 const CUT_OFFSET = .0137;
 function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
   const faces = useMemo(() => parts.flatMap(p => {
-    if (!["lid", "shell", "band", "charm", "socket", "lid-under", "sculpt-crown"].includes(p.key)) return [];
+    if (!["lid", "shell", "charm", "socket", "lid-under", "sculpt-crown"].includes(p.key)) return [];
     const section = sliceMesh(p.geo.clone().rotateX(Math.PI / 2), y, p.key === "sculpt-crown" ? "solid" : "evenOdd");
     const shapes = toShapes(section);
     return shapes.length ? [{ key: p.key, shapes, color: p.color }] : [];
@@ -193,13 +194,13 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
   }, [model]);
   useFrame((_, dt) => { if (intro.current < 1) intro.current = Math.min(1, intro.current + dt / 1.4); });
   const flyBase = (model?.dims.top ?? 40) + 30;
-  // the open tool's camera view; tools without a part of their own (Palette, Project, panel closed) keep the last one
+  // the open tool's camera view; tools without a part of their own (Project, panel closed) keep the last one
   const toolView = starter && focus === "text" ? "under" : focus ? FOCUS[focus] : undefined;
   const [held, setHeld] = useState<ViewId | null>(toolView ?? null);
   if (toolView && toolView !== held) setHeld(toolView);
   const viewKey: ViewId | null = play ? "play" : toolView ?? held;
   const view = viewKey ? VIEWS[viewKey] : undefined;
-  const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "palette" || focus === "project" || focus === "shape");
+  const showStarter = !!starter && (play || viewKey === "top" || !focus || focus === "project" || focus === "shape");
   const frame = (p: Part) => !!apart || inHand || showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
@@ -294,6 +295,8 @@ function HandMesh({ hand, dark, parts, onPointerDown }: { hand: THREE.BufferGeom
 }
 
 interface Props {
+  active: boolean;
+  onUnavailable: () => void;
   mxName: SwitchName;
   onMxName: (name: SwitchName) => void;
   starter?: Starter | null;
@@ -518,10 +521,10 @@ export default function Viewport3D(props: Props) {
     return () => { active = false; };
   }, []);
   return (
-    <div className="relative h-full w-full">
-      <Canvas shadows dpr={[1, 2]} camera={{ fov: 32, near: 1, far: 4000, position: [60, 70, 110] }} gl={{ localClippingEnabled: true, antialias: true, preserveDrawingBuffer: true }}>
+    <div className="absolute inset-0" style={{ visibility: props.active ? "visible" : "hidden" }}>
+      <SceneCanvas active={props.active} onUnavailable={props.onUnavailable}>
         <Scene {...props} press={press} hardware={hardware} hand={hand} />
-      </Canvas>
+      </SceneCanvas>
       {missing && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">Cherry MX preview unavailable. Reload to retry.</p>}
       {noHand && wantsHand && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">The hand couldn’t load. Turn Scale off and on to retry.</p>}
       {has && !play && !props.opts.isolated && (

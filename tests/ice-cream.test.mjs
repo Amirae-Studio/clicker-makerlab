@@ -6,7 +6,7 @@ import "tsx";
 const { buildModel } = await import("../lib/build.ts");
 const { bounds, inside, sliceMesh, area } = await import("../lib/geom.ts");
 const { loadModels } = await import("../lib/models.ts");
-const { loadIceCream, SCOOP_FILES } = await import("../lib/iceCreamModels.ts");
+const { loadIceCream, overCone, scoopFile } = await import("../lib/iceCreamModels.ts");
 const { iceShell } = await import("../lib/iceCream.ts");
 const { loadCherryMx } = await import("../lib/cherryMx.ts");
 const { checkFit } = await import("../lib/fitCheck.ts");
@@ -39,28 +39,45 @@ function closed(part, label = "") {
   assert.equal(edges.size, 0, label + " " + part.key + " is closed");
 }
 
+const turn = (x, y) => Math.floor((Math.atan2(y, x) / (2 * Math.PI) + 1) * 120) % 120;
+
 // The moving parts stay in the bore until they are clear of the rim, and
-// nothing fixed stands in their way.
-function slides(m) {
+// nothing fixed stands in their way. A scoop that caps the cone also has a
+// skirt outside the rim, which must miss the cone over the whole press.
+function slides(m, capped = false) {
+  const bore = bounds(m.cavity).w / 2, outside = [];
+  if (capped) for (const p of m.parts.filter(p => p.stage === "shell")) {
+    const pos = p.geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) outside.push([pos.getZ(i), Math.hypot(pos.getX(i), pos.getY(i))]);
+  }
+  // Widest fixed point at or above each height, in tenths of a millimetre.
+  const widest = [];
+  for (const [z, r] of outside) widest[Math.floor(z * 10)] = Math.max(widest[Math.floor(z * 10)] ?? 0, r);
+  for (let i = widest.length - 2; i >= 0; i--) widest[i] = Math.max(widest[i] ?? 0, widest[i + 1] ?? 0);
   const rim = Math.max(...m.parts.filter(p => p.stage === "shell").map(p => p.geo.boundingBox.max.z));
   for (const p of m.parts) {
     const pos = p.geo.attributes.position;
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-      if (p.stage === "lid" && z <= rim + m.dims.travel) assert.ok(inside(m.cavity, x, y), p.key + " rubs the rim");
+      if (p.stage === "lid" && z <= rim + m.dims.travel && !inside(m.cavity, x, y)) {
+        assert.ok(capped, p.key + " rubs the rim");
+        // Skirt: further out than anything it passes on the way down.
+        const r = Math.hypot(x, y), passed = widest[Math.floor((z - m.dims.travel) * 10)] ?? 0;
+        assert.ok(r > bore + 1 && r > passed + .3, `${p.key} skirt rubs the cone at ${z.toFixed(1)}: ${r.toFixed(2)} / ${passed.toFixed(2)}`);
+      }
       if (p.stage === "shell" && p.key.startsWith("sculpt-") && z >= m.dims.lidZ - m.dims.travel)
         assert.ok(!inside(m.lidOutline, x, y), p.key + " blocks the button");
     }
   }
 }
 
-function sound(m, label) {
+function sound(m, label, capped) {
   assert.deepEqual(m.warnings, [], label);
   for (const p of m.parts) {
     assert.ok(p.geo.attributes.position.array.every(Number.isFinite), label + " " + p.key);
     closed(p, label);
   }
-  slides(m);
+  slides(m, capped);
   assert.deepEqual(checkFit(m, mx), [], label);
 }
 
@@ -80,8 +97,8 @@ function shared(topping, ice) {
 
 for (const cone of CONES) test(cone + " holds every ice cream shape", async () => {
   for (const scoop of SCOOPS) {
-    const { m } = await make("icecream", { cone, scoop, twoTone: true, dippedRim: scoop === "Scoop" || scoop === "Trio" });
-    sound(m, cone + " / " + scoop);
+    const { d, m } = await make("icecream", { cone, scoop, twoTone: true, dippedRim: scoop === "Scoop" });
+    sound(m, cone + " / " + scoop, overCone(d.sculpt));
     const socket = m.parts.find(p => p.key === "socket").geo;
     // The raised switch stays buried in the solid foot.
     assert.ok(socket.boundingBox.min.z > 0);
@@ -91,15 +108,16 @@ for (const cone of CONES) test(cone + " holds every ice cream shape", async () =
 for (const scoop of SCOOPS) test(scoop + " takes every topping, sauce and face", async () => {
   for (const [i, topping] of TOPPINGS.entries()) {
     const sauce = SAUCES[i % SAUCES.length], face = ICE_EXPRESSIONS[(i + SCOOPS.indexOf(scoop)) % ICE_EXPRESSIONS.length];
-    const { m, part } = await make("icecream", { scoop, topping, sauce, face, jimmies: 60 });
-    const label = [scoop, topping, sauce, face].join(" / ");
-    sound(m, label);
+    const cone = ["Cake cone", "Paper cup"][i % 2];
+    const { d, m, part } = await make("icecream", { cone, scoop, topping, sauce, face, jimmies: 60 });
+    const label = [cone, scoop, topping, sauce, face].join(" / ");
+    sound(m, label, overCone(d.sculpt));
     assert.equal(!!part("sauce"), sauce !== "None", label);
     assert.ok(part("sprinkles").geo.attributes.position.count > 1000, label);
     // Toppings are pushed into the ice cream, never left floating above it.
     const key = { Cherry: "cherry", "Whip and cherry": "whip", Strawberry: "berry", "Wafer roll": "wafer", "Chocolate flake": "flake", Cookie: "cookie" }[topping];
     if (key) {
-      const ice = m.parts.filter(p => ["crown", "second", "third", "sauce", "fold"].some(n => p.key === "sculpt-" + n));
+      const ice = m.parts.filter(p => ["crown", "second", "sauce", "fold"].some(n => p.key === "sculpt-" + n));
       const held = shared(part(key), ice);
       assert.ok(Math.max(...held) > 6 && held.filter(v => v > 1).length >= 3, label + " is rooted");
     }
@@ -126,13 +144,52 @@ test("unusual sizes and fits still slide and clear the switch", async () => {
     ["thick floor", d => { d.under.floor = 4; }], ["feet", d => { d.under.feet = true; }],
     ["dome", d => { d.mech.kind = "dome"; }], ["moved", d => { d.shape.size = 48; d.mech = { ...d.mech, auto: false, x: 3, y: -2 }; }],
   ];
-  for (const [name, change] of cases) for (const [cone, scoop] of [["Cake cone", "Double scoop"], ["Waffle cone", "Soft serve"]]) {
-    const { m } = await make("icecream", { cone, scoop, dippedRim: true }, change);
+  for (const [name, change] of cases) for (const [cone, scoop] of [["Cake cone", "Double scoop"], ["Sugar cone", "Scoop"], ["Paper cup", "Scoop"], ["Waffle cone", "Soft serve"]]) {
+    const { d, m } = await make("icecream", { cone, scoop, dippedRim: true }, change);
     const label = [name, cone].join(" / ");
     assert.deepEqual(m.warnings, [], label);
     m.parts.forEach(p => closed(p, label));
-    slides(m);
+    slides(m, overCone(d.sculpt));
     assert.deepEqual(checkFit(m, mx).map(i => i.message), [], label);
+  }
+});
+
+test("a round scoop never shows a neck above the rim", async () => {
+  for (const cone of CONES) for (const scoop of ["Scoop", "Double scoop"]) {
+    const { d, m, part } = await make("icecream", { cone, scoop });
+    const label = cone + " / " + scoop, H = m.dims.shellH, pos = part("crown").geo.attributes.position;
+    if (overCone(d.sculpt)) {
+      // The ruffle hangs past the rim all the way round, at rest, and stands
+      // on the print bed together with the button.
+      const hem = Array(120).fill(Infinity), bore = bounds(m.cavity).w / 2;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i), y = pos.getY(i);
+        if (Math.hypot(x, y) > bore + 1) hem[turn(x, y)] = Math.min(hem[turn(x, y)], pos.getZ(i));
+      }
+      assert.ok(Math.max(...hem) < H - 4, label + " hides the rim");
+      const foot = Math.min(...hem);
+      assert.ok(Math.abs(foot - m.dims.lidZ) < .1, `${label} hem ${foot} / ${m.dims.lidZ}`);
+    } else {
+      // The ball is already narrowing where it enters the cup.
+      // Take the mean width, since the torn surface has lumps and pits.
+      const width = z => 2 * Math.sqrt(area(sliceMesh(part("crown").geo, z)) / Math.PI);
+      assert.ok(width(H) < width(H + 5) - .1, label + " sits in the cup");
+      assert.ok(width(H + 5) < bounds(m.cavity).w, label + " is narrower than the cup");
+    }
+  }
+});
+
+test("a loop under a capping scoop is rooted in the cone and clear of the skirt", async () => {
+  for (const cone of ["Cake cone", "Waffle cone", "Sugar cone"]) for (const lift of [0, .5, 1]) {
+    const { m } = await make("icecream", { cone, scoop: "Scoop" }, d => { d.charm.lift = lift; });
+    const loop = m.parts.find(p => p.key === "charm").geo, shell = m.parts.find(p => p.key === "shell").geo;
+    assert.ok(loop.boundingBox.max.z < m.dims.lidZ - m.dims.travel - 3, cone + " " + lift);
+    // No part of the ramp starts in mid-air beside the cone.
+    const low = loop.boundingBox.min.z;
+    if (low > .3) {
+      const start = sliceMesh(loop, low + .15), cut = sliceMesh(shell, low + .15, "solid");
+      for (const { X, Y } of start.flat()) assert.ok(inside(cut, X / 1000, Y / 1000), `${cone} ${lift} loop hangs at ${low}`);
+    }
   }
 });
 
@@ -148,14 +205,22 @@ test("cones widen gently enough to print without supports and stand on a flat fo
   }
 });
 
+test("projects saved with the old three-scoop shape open with one scoop", async () => {
+  const saved = JSON.parse(JSON.stringify(starterDesign("icecream")));
+  saved.sculpt.scoop = "Trio";
+  assert.equal(migrateDesign(saved).sculpt.scoop, "Scoop");
+});
+
 test("recipes use known options and only the needed sculpts are downloaded", async () => {
   for (const [name, r] of Object.entries(RECIPES)) {
     assert.ok(CONES.includes(r.cone) && SCOOPS.includes(r.scoop), name);
-    if (r.scoop === "Trio") assert.ok(r.third, name);
     if (r.scoop === "Double scoop" || r.twoTone) assert.ok(r.second, name);
   }
   fetched.length = 0;
   await loadIceCream(starterDesign("bunny"));
   assert.deepEqual(fetched, []);
-  assert.equal(new Set(Object.values(SCOOP_FILES)).size, SCOOPS.length);
+  for (const cone of CONES) assert.equal(new Set(SCOOPS.map(scoop => scoopFile({ scoop, cone }))).size, SCOOPS.length);
+  fetched.length = 0;
+  await loadIceCream(starterDesign("icecream"));
+  assert.ok(fetched.length <= 1);
 });

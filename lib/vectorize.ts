@@ -1,6 +1,7 @@
 "use client";
 import { BASE_TRACE, TRACE_PRESETS, type Artwork, type Swatch, type TracePreset, type TraceOpts } from "./types";
 import { isCutout } from "./colors";
+import { asset, loadPack, MAKERLAB_BUILD } from "./assets";
 
 type Progress = (stage: string, pct: number) => void;
 
@@ -125,7 +126,7 @@ export async function retrace(a: Artwork, change: Change, progress?: Progress): 
   return { ...next, palette: res.palette, borderLabel: res.borderLabel, layers: res.layers, quantId: res.quantId };
 }
 
-export async function makeSvg(text: string, name: string, source: "vector" | "emoji" | "sticker", progress?: Progress): Promise<Artwork> {
+export async function makeSvg(text: string, name: string, source: "vector" | "emoji", progress?: Progress): Promise<Artwork> {
   progress?.("Reading SVG paths", 0.3);
   const { readSvg } = await import("./svg");
   const shapes = readSvg(text);
@@ -147,15 +148,29 @@ export async function artworkFromFile(f: File, progress?: Progress) {
   return makeArtwork(await fileToDataUrl(f), name, "photo", "cartoon", 4, progress);
 }
 
-export function twemojiUrl(hexcode: string) {
-  const id = hexcode.toLowerCase().replace(/^0+/, "").replaceAll("-fe0f", "");
-  return `/twemoji/${id}.svg`;
+const twemojiId = (hexcode: string) => hexcode.toLowerCase().replace(/^0+/, "").replaceAll("-fe0f", "");
+export const twemojiUrl = (hexcode: string) => asset(`/twemoji/${twemojiId(hexcode)}.svg`);
+
+/** The MakerLab build ships every emoji in one pack instead of thousands of files. */
+let emojiPack: Promise<Record<string, string>> | undefined;
+export function loadTwemojiPack() {
+  emojiPack ??= loadPack<Record<string, string>>("emoji").catch((error) => { emojiPack = undefined; throw error; });
+  return emojiPack;
+}
+export function twemojiFromPack(pack: Record<string, string>, hexcode: string) {
+  return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(pack[twemojiId(hexcode)] ?? "");
+}
+
+async function twemojiSvg(hexcode: string) {
+  if (MAKERLAB_BUILD) return (await loadTwemojiPack().catch(() => null))?.[twemojiId(hexcode)];
+  const response = await fetch(twemojiUrl(hexcode));
+  return response.ok ? response.text() : undefined;
 }
 
 export async function makeTwemoji(hexcode: string, label: string, progress?: (stage: string, pct: number) => void) {
-  const response = await fetch(twemojiUrl(hexcode));
-  if (!response.ok) throw new Error("Couldn’t load this emoji. Please try again.");
-  const art = await makeSvg(await response.text(), `Twemoji · ${label}`, "emoji", progress);
+  const svg = await twemojiSvg(hexcode);
+  if (!svg) throw new Error("Couldn’t load this emoji. Please try again.");
+  const art = await makeSvg(svg, `Twemoji · ${label}`, "emoji", progress);
   return { ...art, twemoji: hexcode };
 }
 

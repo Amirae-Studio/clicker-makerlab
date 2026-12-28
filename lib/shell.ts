@@ -8,17 +8,17 @@ export type Texture =
   | "bubbles" | "bricks" | "quilt" | "zigzag" | "waves" | "pleats" | "custom" | WallPattern;
 
 export const TEXTURES: { id: Texture; label: string; hint: string }[] = [
-  { id: "smooth", label: "Silky", hint: "Plain & clean" },
-  { id: "fluted", label: "Fluted", hint: "Vertical ribs" },
-  { id: "scallop", label: "Petal", hint: "Round scallops" },
+  { id: "smooth", label: "Smooth", hint: "Plain & clean" },
+  { id: "fluted", label: "Ribs", hint: "Vertical ribs" },
+  { id: "scallop", label: "Scallops", hint: "Round scallops" },
   { id: "swirl", label: "Swirl", hint: "Twisting ribs" },
-  { id: "rings", label: "Ripple", hint: "Stacked rings" },
-  { id: "knurl", label: "Knurl", hint: "Diamond grip" },
+  { id: "rings", label: "Rings", hint: "Stacked rings" },
+  { id: "knurl", label: "Diamonds", hint: "Diamond grip" },
   { id: "bubbles", label: "Bubbles", hint: "Polka dots" },
   { id: "bricks", label: "Bricks", hint: "Tiny wall" },
-  { id: "quilt", label: "Pillow", hint: "Quilted puffs" },
-  { id: "zigzag", label: "Chevron", hint: "Zigzag ribs" },
-  { id: "waves", label: "Ocean", hint: "Rolling waves" },
+  { id: "quilt", label: "Quilt", hint: "Quilted puffs" },
+  { id: "zigzag", label: "Zigzag", hint: "Zigzag ribs" },
+  { id: "waves", label: "Waves", hint: "Rolling waves" },
   { id: "pleats", label: "Pleats", hint: "Sharp folds" },
   ...(Object.keys(WALL_PATTERNS) as WallPattern[]).map((id) => ({ id, label: WALL_PATTERNS[id].label, hint: WALL_PATTERNS[id].hint })),
   { id: "custom", label: "Your own", hint: "Upload, word or artwork" },
@@ -81,7 +81,7 @@ export interface ShellOpts {
   soft: number;      // radius of the rounded top edge
   /** radius of the rounded bottom edge (defaults to soft) */
   softBottom?: number;
-  band: number;      // height of a separately coloured top band (0 = none)
+  band?: number;     // height of a separately coloured top band (0 = none)
   /** polygons cut up into the underside (engraving, feet dimples) */
   recess?: Paths;
   recessDepth?: number;
@@ -94,6 +94,8 @@ export interface ShellOpts {
   /** Move the wall straight out from the centre. Deep tapers need this, as
    * the facets of a round outline would fan its normals into folds. */
   radial?: boolean;
+  /** Include the slope around the circumference of a sculpted wall. */
+  shapedNormals?: boolean;
   /** Mesh spacing for fine moulded relief (mm). */
   grain?: number;
   /** custom pattern tile + how many rows of it up the wall (0 = keep the tile square) */
@@ -376,7 +378,7 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     zs.add(snap(rb * a)); zs.add(snap(H - r * a));
   }
   if (!varies && o.depth > 0) for (let k = 0; k <= 6; k++) { zs.add(snap((fadeB * k) / 6)); zs.add(snap(H - (fadeLen * k) / 6)); }
-  const split = o.band > 0.3 && o.band < H - 2 ? snap(H - o.band) : null;
+  const split = o.band && o.band > 0.3 && o.band < H - 2 ? snap(H - o.band) : null;
   if (split !== null) zs.add(split);
   const Z = [...zs].filter((z) => z >= 0 && z <= H).sort((a, b) => a - b);
 
@@ -455,6 +457,13 @@ export function buildShell(outline: Paths, o: ShellOpts): { body: THREE.BufferGe
     // Follow the actual moulded profile at each height for soft highlights.
     const smooth = o.texture === "smooth" && (o.relief || o.bowl) ? rows.map((row, k) => row.map((_, i): V3 => {
       const p = rows[Math.max(0, k - 1)][i], q = rows[Math.min(rows.length - 1, k + 1)][i];
+      if (o.shapedNormals) {
+        const a = row[(i + N - 1) % N], b = row[(i + 1) % N];
+        const dx = b[0] - a[0], dy = b[1] - a[1], dz = q[2] - p[2];
+        const nx = dy * dz, ny = -dx * dz, nz = dx * (q[1] - p[1]) - dy * (q[0] - p[0]);
+        const len = Math.hypot(nx, ny, nz) || 1;
+        return [nx / len, ny / len, nz / len];
+      }
       const [nx, ny] = nrm[i];
       const dz = q[2] - p[2], slope = (p[0] - q[0]) * nx + (p[1] - q[1]) * ny;
       const l = Math.hypot(dz, slope) || 1;

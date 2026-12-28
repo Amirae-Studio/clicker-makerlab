@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { asset } from "./assets";
 import type { Model } from "./build";
 
 /** Wrist crease to middle fingertip, the size the model is baked at (tools/blender/hand.py). */
@@ -37,7 +38,7 @@ export function ghostShader(shader: { fragmentShader: string }) {
 let pending: Promise<THREE.BufferGeometry> | undefined;
 export function loadHand() {
   // only fetched the first time the hand is shown
-  pending ??= import("three/examples/jsm/loaders/GLTFLoader.js").then(({ GLTFLoader }) => new GLTFLoader().loadAsync("/models/hand.glb")).then(({ scene }) => {
+  pending ??= import("three/examples/jsm/loaders/GLTFLoader.js").then(({ GLTFLoader }) => new GLTFLoader().loadAsync(asset("/models/hand.glb"))).then(({ scene }) => {
     let mesh: THREE.Mesh | undefined;
     scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) mesh ??= o as THREE.Mesh; });
     if (!mesh) throw new Error("Missing hand model");

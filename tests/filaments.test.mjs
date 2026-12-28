@@ -41,7 +41,7 @@ test("extra swatches keep artwork colours and presets without duplicating used f
 test("one spool replacement updates matching print settings, lettering and artwork without mutating undo data", () => {
   const design = structuredClone(DEFAULT_DESIGN);
   Object.assign(design.colors, {
-    shell: "#AABBCC", lid: "#aabbcc", charm: "#aabbcc", band: "#aabbcc", cap: "#aabbcc",
+    shell: "#AABBCC", lid: "#aabbcc", charm: "#aabbcc", cap: "#aabbcc",
     plate: "#aabbcc", stem: "#aabbcc",
   });
   design.texts = [{ color: "#aabbcc", haloColor: "#AAbbcc" }, { color: "#123456", haloColor: "#000000" }];
@@ -52,7 +52,7 @@ test("one spool replacement updates matching print settings, lettering and artwo
   };
   const original = structuredClone({ design, art });
   const result = replaceFilament(design, art, "#aabbcc", "#010203");
-  for (const part of ["shell", "lid", "charm", "band", "cap"]) assert.equal(result.design.colors[part], "#010203");
+  for (const part of ["shell", "lid", "charm", "cap"]) assert.equal(result.design.colors[part], "#010203");
   assert.equal(result.design.colors.plate, "#aabbcc");
   assert.equal(result.design.colors.stem, "#aabbcc");
   assert.deepEqual(result.design.texts, [{ color: "#010203", haloColor: "#010203" }, design.texts[1]]);

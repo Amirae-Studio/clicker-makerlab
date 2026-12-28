@@ -1,56 +1,52 @@
 "use client";
 import dynamic from "next/dynamic";
-import Image from "next/image";
-import { isCollectible, isIceCream, STARTERS, STARTER_IDS, type Starter } from "@/lib/starters";
+import { STARTERS } from "@/lib/starters";
 import { useRef, useState } from "react";
-import { Box, Check, Image as ImageIcon, Smile, Type, Sticker, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
-import type { Design } from "@/lib/types";
+import { Image as ImageIcon, Smile, Type, UploadCloud, Eye, EyeOff, Merge, Trash2, Loader2, RefreshCw, MousePointerClick, Undo2 } from "lucide-react";
 import type { Model } from "@/lib/build";
 import { TRACE_PRESETS, type Artwork, type TracePreset } from "@/lib/types";
-import { artworkFromFile, colorOf, makeTwemoji, makeArtwork, makeSvg, retrace, rgbHex, wordToPng } from "@/lib/vectorize";
+import { artworkFromFile, colorOf, makeTwemoji, makeArtwork, retrace, rgbHex, wordToPng } from "@/lib/vectorize";
 import { visibleLayers } from "@/lib/colors";
 import type { Project } from "@/lib/starterKits";
-import StarterKit, { type Gallery } from "./StarterKit";
 import { loadFont } from "@/lib/fonts";
-import { Btn, ColorPick, Section, Slider, Toggle, cx, Note } from "./ui";
+import { Btn, ColorPick, Fold, Section, Slider, Toggle, cx, Note } from "./ui";
+import { PictureDetailsPanel, PictureStylePanel, SizeSlider, type SetD } from "./panels";
 import FontPicker from "./FontPicker";
 
 const EmojiPicker = dynamic(() => import("./EmojiPicker"), {
   loading: () => <p className="py-6 text-center text-xs text-muted">Loading emoji…</p>,
 });
 
-type Src = "photo" | "emoji" | "word" | "sticker";
+type Src = "photo" | "emoji" | "word";
 const SOURCES: { id: Src; label: string; icon: React.ReactNode }[] = [
   { id: "photo", label: "Picture", icon: <ImageIcon className="size-5" /> },
   { id: "emoji", label: "Emoji", icon: <Smile className="size-5" /> },
   { id: "word", label: "Word art", icon: <Type className="size-5" /> },
-  { id: "sticker", label: "Starters", icon: <Sticker className="size-5" /> },
 ];
 
 interface Props {
   model: Model | null;
+  /** the model is catching up with the last change */
+  building: boolean;
+  set: SetD;
   project: Project;
-  onProject: (project: Project) => void;
-  onStarter: (id: Starter) => void;
   setArt: (a: Artwork | null) => void;
   /** a brand-new picture */
   onNewArt: (a: Artwork) => void;
-  /** the model is recoloured to the user's filaments */
-  recoloured?: boolean;
-  /** settings shown right under the picture (depth, top) */
-  children?: React.ReactNode;
+  /** start picking single pieces of the picture in the view */
+  onPickPieces: () => void;
 }
 
-export default function ArtworkPanel({ model, project, onProject, onStarter, setArt, onNewArt, recoloured, children }: Props) {
-  const { design: { starter }, art } = project;
-  const [src, setSrc] = useState<Src>(starter ? "sticker" : "photo");
-  const [editing, setEditing] = useState(!!starter);
-  const scrollPane = useRef<HTMLFieldSetElement>(null);
-  const [gallery, setGallery] = useState<Gallery>("models");
+export default function ArtworkPanel({ model, building, set, project, setArt, onNewArt, onPickPieces }: Props) {
+  const { design, art } = project, { starter } = design;
+  const [src, setSrc] = useState<Src>("photo");
   const [busy, setBusy] = useState<{ stage: string; pct: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [word, setWord] = useState({ text: "Yay!", font: "Lilita One", color: "#ff5a3c", outline: "#ffffff" });
   const [nColors, setNColors] = useState<number | null>(null);
+  // A picture that came from elsewhere, such as a starter or undo, leaves no half-made change or old error behind.
+  const [seen, setSeen] = useState(art?.src);
+  if (seen !== art?.src) { setSeen(art?.src); setNColors(null); setErr(null); }
   const file = useRef<HTMLInputElement>(null);
   const [drag, setDrag] = useState(false);
 
@@ -73,9 +69,9 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 pb-3 pt-3">
-        <div className="grid grid-cols-4 gap-1.5">
+        <div className="grid grid-cols-3 gap-1.5">
           {SOURCES.map((s) => (
-            <button key={s.id} type="button" onClick={() => { setSrc(s.id); setEditing(false); }}
+            <button key={s.id} type="button" aria-pressed={src === s.id} onClick={() => setSrc(s.id)}
               className={cx("flex flex-col items-center gap-1 rounded-xl border py-2 text-[10px] font-semibold transition",
                 src === s.id ? "border-accent bg-accent text-white shadow-[0_6px_14px_-8px_color-mix(in_srgb,var(--accent)_90%,transparent)]" : "border-line bg-panel text-ink-2 hover:border-line-2")}>
               {s.icon}{s.label}
@@ -84,25 +80,28 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
         </div>
       </div>
 
-      <fieldset ref={scrollPane} disabled={!!busy} className="scroll-thin min-w-0 flex-1 overflow-y-auto">
+      <fieldset disabled={!!busy} className="scroll-thin min-w-0 flex-1 overflow-y-auto">
         <div className="px-4 pb-4">
-          {starter && (src !== "sticker" || gallery === "stickers") &&
-            <p className="mb-3 text-xs text-ink-2">Adding artwork will replace {STARTERS[starter].name} with a picture clicker.</p>}
+          {starter && <p className="mb-3 text-xs text-ink-2">This makes a new clicker from your own picture, in place of {STARTERS[starter].name}. You can undo it.</p>}
           {src === "photo" && (
             <div
               onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
               onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files[0]; if (f) fromFile(f); }}
-              onClick={() => file.current?.click()}
-              className={cx("cursor-pointer rounded-2xl border-[1.5px] border-dashed p-4 text-center transition", drag ? "border-accent bg-accent-soft" : "border-line-2 hover:border-accent hover:bg-accent-soft/50")}
+              className={cx("flex items-center gap-1 rounded-2xl border-[1.5px] border-dashed transition", drag ? "border-accent bg-accent-soft" : "border-line-2 hover:border-accent hover:bg-accent-soft/50")}
             >
-              {art ? (
-                <div className="checker mx-auto mb-3 grid h-28 w-full place-items-center overflow-hidden rounded-2xl">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={art.src} alt="" className="max-h-28 object-contain" />
-                </div>
-              ) : <UploadCloud className="mx-auto mb-2 size-9 text-accent" />}
-              <div className="text-[14px] font-bold">{art ? "Swap picture" : "Drop a picture or SVG"}</div>
-              <div className="text-xs text-muted">or click · PNG, JPG, WebP, SVG · paste works too</div>
+              <button type="button" onClick={() => file.current?.click()} className={cx("min-w-0 flex-1 rounded-2xl", art ? "flex items-center gap-3 p-2.5 text-left" : "p-4 text-center")}>
+                {art ? (
+                  <span className="checker grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={art.src} alt="" className="max-h-16 object-contain" />
+                  </span>
+                ) : <UploadCloud className="mx-auto mb-2 size-9 text-accent" />}
+                <span>
+                  <span className="block text-[14px] font-bold">{art ? "Change picture" : "Drop a picture or SVG"}</span>
+                  <span className="block text-xs text-ink-2">{art ? "Click, drop or paste" : "or click · PNG, JPG, WebP, SVG · paste works too"}</span>
+                </span>
+              </button>
+              {art && <button type="button" title="Remove picture" aria-label="Remove picture" onClick={() => setArt(null)} className="mr-2 grid size-9 shrink-0 place-items-center rounded-lg text-muted hover:bg-sunk hover:text-red-500"><Trash2 className="size-4" /></button>}
               <input ref={file} type="file" accept="image/*,.svg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) fromFile(f); e.target.value = ""; }} />
             </div>
           )}
@@ -127,62 +126,6 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
               })}>Use as artwork</Btn>
             </div>
           )}
-          {src === "photo" && !starter && !art && (
-            <button type="button" className="mt-3 flex w-full items-center gap-3 rounded-xl bg-sunk px-3 py-2 text-left text-[13px] font-semibold hover:bg-line"
-              onClick={() => { setSrc("sticker"); setGallery("models"); }}>
-              <Image src="/starters/bunny.png" alt="" width={54} height={45} unoptimized />
-              Browse 3D starters
-              <Box className="ml-auto size-4" />
-            </button>
-          )}
-          {src === "sticker" && (
-            <div className="space-y-3">
-              <StarterKit model={model} gallery={gallery} setGallery={setGallery} project={project} recoloured={recoloured}
-                onSticker={s => run(() => makeSvg(s.svg, s.name, "sticker", progress))}
-                onProject={item => {
-                  setNColors(null);
-                  setErr(null);
-                  onProject(item);
-                  scrollPane.current?.scrollTo(0, 0);
-                }} />
-              {gallery === "models" && (editing && starter ? (
-                <Btn variant="outline" className="w-full" onClick={() => setEditing(false)}>
-                  <Box className="size-4" /> Browse all 3D clickers
-                </Btn>
-              ) : (
-                <>
-                  <p className="text-xs text-ink-2">Choose a complete clicker to replace this design. You can undo the change.</p>
-                  {["Ice cream clickers", "Collectible characters", "More 3D clickers"].map((heading, group) => (
-                    <section key={heading} className="space-y-2">
-                      <h3 className="text-[13px] font-bold">{heading}</h3>
-                      <div className="grid grid-cols-2 gap-2">
-                        {STARTER_IDS.filter(id => (isIceCream(id) ? 0 : isCollectible(id) ? 1 : 2) === group).map(id => {
-                          const item = STARTERS[id];
-                          return (
-                            <button key={id} type="button" aria-pressed={starter === id} onClick={() => {
-                              onStarter(id);
-                              setEditing(true);
-                              scrollPane.current?.scrollTo(0, 0);
-                            }}
-                              className={cx("group relative overflow-hidden rounded-2xl border-2 text-[12px] font-bold transition",
-                                starter === id ? "border-accent bg-accent-soft text-accent" : "border-line hover:border-line-2")}>
-                              <span className="grid place-items-center py-1.5" style={{ backgroundColor: item.background }}>
-                                <Image src={`/starters/${id}.png`} width={108} height={90} unoptimized alt=""
-                                  className="drop-shadow-[0_5px_4px_#57273826] transition-transform group-hover:scale-105" />
-                              </span>
-                              <span className="block py-1.5">{item.name}</span>
-                              {starter === id && <Check className="absolute right-1.5 top-1.5 size-5 rounded-full bg-accent p-1 text-white" />}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ))}
-                </>
-              ))}
-            </div>
-          )}
-
           {busy && (
             <div className="mt-4 rounded-2xl bg-sunk p-3">
               <div className="mb-2 flex items-center gap-2 text-xs font-semibold"><Loader2 className="size-4 animate-spin text-accent" />{busy.stage}…</div>
@@ -191,44 +134,60 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
           )}
           {err && <div className="mt-3"><Note tone="warn">{err}</Note></div>}
         </div>
-        {children}
-
-        {art && (
+        {!starter && (
           <>
-            {art.engine === "svg" ? (
-              <Section title="Original SVG" hint="Using the original paths and fills.">
-                <div className="flex flex-wrap gap-1">
-                  {kept.map(i => <span key={i} title={colorOf(art, i)} className="size-5 rounded-full border border-black/10" style={{ background: colorOf(art, i) }} />)}
-                </div>
-              </Section>
-            ) : (
-              <Section title="Tracing">
-                {art.svgFallback && <Note tone="warn">This SVG uses effects or detail that need raster tracing.</Note>}
-                <div className="flex flex-wrap gap-1.5">
-                  {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
-                    <button key={p} type="button" onClick={() => re({ preset: p })}
-                      className={cx("rounded-full px-3 py-1 text-xs font-semibold transition", art.preset === p ? "bg-ink text-panel" : "bg-sunk text-ink-2 hover:bg-line")}>
-                      {TRACE_PRESETS[p].label}
-                    </button>
-                  ))}
-                </div>
-                <Slider label="Colours" min={2} max={24} def={4} value={nColors ?? art.colors} onChange={setNColors} tip="How many colours to split the picture into. Change it, then press Re-analyse." />
-                {nColors !== null && nColors !== art.colors && (
-                  <div className="pop-in flex gap-2">
-                    <Btn variant="primary" className="flex-1 justify-center" onClick={() => { re({ colors: nColors }); setNColors(null); }}>
-                      <RefreshCw className="size-4" />Re-analyse with {nColors} colours
-                    </Btn>
-                    <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
+            <Section title="Size and colours">
+              <SizeSlider d={design} set={set} model={model} />
+              {art ? (
+                <>
+                  <div role="group" aria-label="Picture colours" className="grid grid-cols-7 gap-1.5">
+                    {kept.map((i) => <ColorPick key={i} compact value={colorOf(art, i)} onChange={(c) => setArt({ ...art, recolor: { ...art.recolor, [i]: c } })} />)}
                   </div>
+                  {art.engine !== "svg" && (
+                    <Slider label="Number of colours" min={2} max={24} def={art.colors} value={nColors ?? art.colors} onChange={setNColors}
+                      tip="How many colours the picture is split into. Changing it traces the picture again, which clears your colour and piece edits." />
+                  )}
+                  {nColors !== null && nColors !== art.colors && (
+                    <div className="pop-in flex gap-2">
+                      <Btn variant="primary" className="flex-1" onClick={() => { re({ colors: nColors }); setNColors(null); }}>
+                        <RefreshCw className="size-4" />Use {nColors} colours
+                      </Btn>
+                      <Btn variant="ghost" onClick={() => setNColors(null)}>Cancel</Btn>
+                    </div>
+                  )}
+                  {art.svgFallback && <Note tone="warn">This SVG uses effects that can&apos;t be kept as they are, so it was traced like a photo.</Note>}
+                </>
+              ) : <ColorPick label="Button" value={design.colors.lid} onChange={(lid) => set((dd) => ({ ...dd, colors: { ...dd.colors, lid } }))} />}
+            </Section>
+            <PictureStylePanel d={design} set={set} art={art} model={model} building={building} />
+            <PictureDetailsPanel d={design} set={set} art={art} />
+            {art && <Fold title="Edit colours"><PictureColours art={art} setArt={setArt} onPickPieces={onPickPieces} /></Fold>}
+            {art && (art.engine !== "svg" || art.borderLabel >= 0) && (
+              <Fold title="Picture clean-up">
+                {art.borderLabel >= 0 && (
+                  <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })}
+                    tip="Removes the colour around the picture. The same colour inside the picture, like the white of an eye, stays." />
                 )}
-                <Slider label="Curve smoothing" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
-                <Toggle label="Remove shadows" checked={!!art.removeShadows} onChange={(v) => re({ removeShadows: v })}
-                  tip="Evens out drop shadows and shading before tracing, so they don't become extra colours. Outlines and dark areas stay. Turning it on or off traces the picture again, which clears your colour and piece edits." />
-              </Section>
+                {art.engine !== "svg" && <>
+                  <div role="group" aria-label="Kind of picture" className="flex flex-wrap gap-1.5">
+                    {(Object.keys(TRACE_PRESETS) as TracePreset[]).map((p) => (
+                      <button key={p} type="button" aria-pressed={art.preset === p} onClick={() => re({ preset: p })}
+                        className={cx("rounded-full px-3 py-1 text-xs font-semibold transition", art.preset === p ? "bg-ink text-panel" : "bg-sunk text-ink-2 hover:bg-line")}>
+                        {TRACE_PRESETS[p].label}
+                      </button>
+                    ))}
+                  </div>
+                  <Slider label="Smooth lines" min={0} max={4} value={art.smoothing} onChange={(v) => re({ smoothing: v })} />
+                  <Toggle label="Remove shadows" checked={!!art.removeShadows} onChange={(v) => re({ removeShadows: v })}
+                    tip="Evens out drop shadows and shading, so they don't become extra colours. This traces the picture again, which clears your colour and piece edits." />
+                </>}
+              </Fold>
             )}
-            <div className="px-4 pb-4">
-              <Btn variant="ghost" className="w-full text-red-500" onClick={() => setArt(null)}><Trash2 className="size-4" />Remove picture</Btn>
-            </div>
+            {art && src !== "photo" && (
+              <div className="p-4">
+                <Btn variant="ghost" className="w-full text-red-500" onClick={() => setArt(null)}><Trash2 className="size-4" />Remove picture</Btn>
+              </div>
+            )}
           </>
         )}
         {!art && !busy && src === "photo" && <p className="px-5 py-4 text-center text-xs text-muted">Transparent PNGs trace best.</p>}
@@ -237,44 +196,31 @@ export default function ArtworkPanel({ model, project, onProject, onStarter, set
   );
 }
 
-/** The picture's colours: recolour, merge, hide or raise each one. Plus the colour of the top itself. */
-export function ArtColoursPanel({ art, setArt, d, set, model, onPickPieces }: {
-  art: Artwork | null; setArt: (a: Artwork) => void; d: Design; set: (f: (d: Design) => Design) => void; model: Model | null;
-  /** start picking single pieces of the picture in the view */
-  onPickPieces: () => void;
+/** The picture's colours: recolour, merge, hide or raise each one. */
+function PictureColours({ art, setArt, onPickPieces }: {
+  art: Artwork; setArt: (a: Artwork) => void; onPickPieces: () => void;
 }) {
   const [mergeFrom, setMergeFrom] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const re = async (change: Parameters<typeof retrace>[1]) => {
-    if (!art || busy) return;
+    if (busy) return;
     setBusy(true); setErr(null);
     try { setArt(await retrace(art, change, () => {})); } catch (e) { setErr(String((e as Error).message ?? e)); }
     setBusy(false);
   };
-  const base = model?.regions.some((r) => r.base);
-  const kept = art ? visibleLayers(art).map((l) => l.idx) : [];
-  const total = art ? art.palette.reduce((s, p) => s + p.count, 0) : 1;
-  const removed = art?.pieces?.filter((e) => e.hide).length ?? 0;
-  const restore = () => art && setArt({ ...art, pieces: (art.pieces ?? []).map((e) => { if (!e.hide) return e; const m = { ...e }; delete m.hide; return m; }) });
+  const kept = visibleLayers(art).map((l) => l.idx);
+  const total = art.palette.reduce((s, p) => s + p.count, 0);
+  const removed = art.pieces?.filter((e) => e.hide).length ?? 0;
+  const restore = () => setArt({ ...art, pieces: (art.pieces ?? []).map((e) => { if (!e.hide) return e; const m = { ...e }; delete m.hide; return m; }) });
   return (
-    <fieldset disabled={busy} className="min-w-0">
-      {art && (
-        <Section title="Pieces">
-          <p className="text-xs text-muted">Click any piece of the picture in the view to recolour, raise or remove just that piece.</p>
-          <Btn variant="primary" className="w-full justify-center" onClick={onPickPieces}><MousePointerClick className="size-4" />Pick pieces</Btn>
-          {removed > 0 && (
-            <Btn className="w-full justify-center" onClick={restore}><Undo2 className="size-4" />Bring back {removed} removed {removed === 1 ? "piece" : "pieces"}</Btn>
-          )}
-          {art.borderLabel >= 0 && (
-            <Toggle label="Remove background" checked={art.dropBg} onChange={(v) => re({ dropBg: v })}
-              tip="Removes the colour around the picture. The same colour inside the picture, like the white of an eye, stays." />
-          )}
-        </Section>
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      <Btn variant="primary" className="w-full" onClick={onPickPieces}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <MousePointerClick className="size-4" />}Edit one piece in the view
+      </Btn>
+      {removed > 0 && (
+        <Btn className="w-full" onClick={restore}><Undo2 className="size-4" />Bring back {removed} removed {removed === 1 ? "piece" : "pieces"}</Btn>
       )}
-      {art ? (
-        <Section title={`${kept.length} ${kept.length === 1 ? "colour" : "colours"}`}
-          action={busy ? <Loader2 className="size-4 animate-spin text-accent" /> : undefined}>
           {mergeFrom !== null && <Note tone="fun">Pick the colour to merge <b>{colorOf(art, mergeFrom)}</b> into… <button className="underline" onClick={() => setMergeFrom(null)}>cancel</button></Note>}
           {err && <Note tone="warn">{err}</Note>}
           <div className="space-y-2">
@@ -298,7 +244,7 @@ export function ArtColoursPanel({ art, setArt, d, set, model, onPickPieces }: {
                   </div>
                   {!removed && kept.includes(i) && (
                     <div className="mt-2 flex items-center gap-2 pl-1">
-                      <span className="w-14 text-[10px] font-semibold text-muted">Extra lift</span>
+                      <span className="w-14 text-[10px] font-semibold text-muted">Height</span>
                       <input type="range" className="range" min={0} max={3} step={0.1} value={art.lift[i] ?? 0} style={{ ["--pct" as string]: `${((art.lift[i] ?? 0) / 3) * 100}%` }}
                         onChange={(e) => setArt({ ...art, lift: { ...art.lift, [i]: +e.target.value } })} onClick={(e) => e.stopPropagation()} />
                       <span className="w-10 text-right font-mono text-[10px]">{(art.lift[i] ?? 0).toFixed(1)}</span>
@@ -308,15 +254,6 @@ export function ArtColoursPanel({ art, setArt, d, set, model, onPickPieces }: {
               );
             })}
           </div>
-        </Section>
-      ) : (
-        <div className="px-4 pt-4"><Note>Add a picture to recolour it here.</Note></div>
-      )}
-      <Section title="Top">
-        {base
-          ? <Note>The top is the picture&apos;s own colour. Turn off <b>Picture is the top</b> in Picture to choose another.</Note>
-          : <ColorPick label="Top colour" value={d.colors.lid} onChange={(v) => set((dd) => ({ ...dd, colors: { ...dd.colors, lid: v } }))} />}
-      </Section>
     </fieldset>
   );
 }

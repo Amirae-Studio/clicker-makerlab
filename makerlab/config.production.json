@@ -1,0 +1,23 @@
+{
+  "appId": "clicker-labs",
+  "name": "Clicker Labs",
+  "capabilities": ["export", "requestAccess"],
+  "csp": {
+    "script-src": "'self'",
+    "style-src": "'self'",
+    "img-src": "'self' data: blob:",
+    "font-src": "'self' https://cdn.jsdelivr.net",
+    "worker-src": "'self'",
+    "connect-src": "'self' data: https://cdn.jsdelivr.net"
+  },
+  "sandboxOverrides": {
+    "allowScripts": true,
+    "allowSameOrigin": true,
+    "allowDownloads": false,
+    "allowForms": false,
+    "allowPopups": true,
+    "allowPopupsToEscapeSandbox": true,
+    "allowStorageAccessByUserActivation": false
+  },
+  "permissionsOverrides": { "localFonts": false }
+}
