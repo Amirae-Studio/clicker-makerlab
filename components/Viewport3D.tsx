@@ -68,7 +68,7 @@ const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key);
 export type PartColorCtrl = { value: string; onChange: (v: string) => void };
 export type PartSizeCtrl = { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void };
 
-function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, selectedPart, onPartSelect, partColor, partSize }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void; selectedPart?: string | null; onPartSelect?: (key: string | null) => void; partColor?: PartColorCtrl; partSize?: PartSizeCtrl; }) {
+function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, selectedPart, onPartSelect, partColor, partSize, portal }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void; selectedPart?: string | null; onPartSelect?: (key: string | null) => void; partColor?: PartColorCtrl; partSize?: PartSizeCtrl; portal?: React.RefObject<HTMLDivElement | null>; }) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
@@ -131,7 +131,7 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
         </group>
       )}
       {showBar && (
-        <Html position={anchor} center zIndexRange={[100, 0]}>
+        <Html portal={portal} position={anchor} center zIndexRange={[100, 0]}>
           <div
             className="pointer-events-auto flex w-[280px] items-center gap-2 rounded-2xl border border-line bg-panel/95 p-2 shadow-soft backdrop-blur"
             onPointerDown={(e) => e.stopPropagation()}
@@ -213,7 +213,7 @@ function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
   ));
 }
 
-function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, onSelect, onMoveText, picked, onPick, selectedPart, onPartSelect, partColor, partSize, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { hardware: CherryMx | null; hand: THREE.BufferGeometry | null; press: React.RefObject<ActivePress | null> }) {
+function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, onSelect, onMoveText, picked, onPick, selectedPart, onPartSelect, partColor, partSize, portal, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { hardware: CherryMx | null; hand: THREE.BufferGeometry | null; portal: React.RefObject<HTMLDivElement | null>; press: React.RefObject<ActivePress | null> }) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), CUT_OFFSET)] : []), [opts.slice]);
   const isolated = opts.isolated && !!hardware;
   const inHand = opts.hand && !!hand && !!model && !opts.exploded && !isolated;
@@ -268,6 +268,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
     onPartSelect={onPartSelect}
     partColor={play ? undefined : partColor}
     partSize={play ? undefined : partSize}
+    portal={portal}
   />;
   const moving = useRef<THREE.Group>(null);
   const sections = useMemo(() => ({
@@ -318,7 +319,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
             <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
             <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>
               {opts.slice && <SectionFaces parts={sections.lid} y={mech[1] - CUT_OFFSET} />}
-              {sections.lid.map((p) => <PartMesh key={p.key} glow={glow && ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(p.key)} p={p} clip={clip} frame={frame(p)} onOpen={open} selectedPart={selectedPart} onPartSelect={onPartSelect} partColor={play ? undefined : partColor} partSize={play ? undefined : partSize} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => {
+              {sections.lid.map((p) => <PartMesh key={p.key} glow={glow && ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(p.key)} p={p} clip={clip} frame={frame(p)} onOpen={open} selectedPart={selectedPart} onPartSelect={onPartSelect} partColor={play ? undefined : partColor} partSize={play ? undefined : partSize} portal={portal} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => {
                 const l = lidRef.current?.worldToLocal(at);
                 if (!l) return;
                 // a part made of several joined pieces picks the one under the pointer
@@ -572,6 +573,7 @@ export default function Viewport3D(props: Props) {
   const has = props.model?.parts.some((p) => p.key.startsWith("txt-"));
   const { play = false, onPlayEnd } = props;
   const press = useRef<ActivePress | null>(null);
+  const portal = useRef<HTMLDivElement>(null);
   const [hardware, setHardware] = useState<CherryMx | null>(null);
   const [missing, setMissing] = useState(false);
   const [hand, setHand] = useState<THREE.BufferGeometry | null>(null);
@@ -589,9 +591,9 @@ export default function Viewport3D(props: Props) {
     return () => { active = false; };
   }, []);
   return (
-    <div className="absolute inset-0" style={{ visibility: props.active ? "visible" : "hidden" }}>
+    <div ref={portal} className="absolute inset-0" style={{ visibility: props.active ? "visible" : "hidden" }}>
       <SceneCanvas active={props.active} onUnavailable={props.onUnavailable}>
-        <Scene {...props} press={press} hardware={hardware} hand={hand} />
+        <Scene {...props} press={press} portal={portal} hardware={hardware} hand={hand} />
       </SceneCanvas>
       {missing && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">Cherry MX preview unavailable. Reload to retry.</p>}
       {noHand && wantsHand && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">The hand couldn’t load. Turn Scale off and on to retry.</p>}
