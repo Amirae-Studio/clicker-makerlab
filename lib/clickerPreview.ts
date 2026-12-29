@@ -20,7 +20,7 @@ export function previewScene(model: Model, design: Design) {
     const glow = design.starter === "ghost" && design.sculpt.glow &&
       ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(part.key);
     const material = new THREE.MeshStandardMaterial({
-      color: part.color, side: THREE.DoubleSide, roughness: part.key === "sculpt-face" ? .27 : .5,
+      color: part.look ?? part.color, side: THREE.DoubleSide, roughness: part.key === "sculpt-face" ? .27 : .5,
       emissive: "#66ffad", emissiveIntensity: glow ? .72 : 0,
     });
     materials.push(material);
@@ -70,7 +70,7 @@ function flatCover(model: Model, scale: number, type: string) {
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Couldn’t draw the clicker preview.");
   const box = new THREE.Box3();
-  const parts = model.parts.filter(p => p.print && p.stage !== "support");
+  const parts = model.parts.filter(p => (p.print || p.key === "lid-look") && p.stage !== "support");
   for (const { geo } of parts) {
     if (!geo.boundingBox) geo.computeBoundingBox();
     box.union(geo.boundingBox!);
@@ -81,7 +81,7 @@ function flatCover(model: Model, scale: number, type: string) {
   ctx.translate(canvas.width / 2, canvas.height / 2);
   ctx.scale(ratio, -ratio);
   ctx.translate(-centre.x, -centre.y);
-  for (const { geo, color } of parts.sort((a, b) => a.geo.boundingBox!.max.z - b.geo.boundingBox!.max.z)) {
+  for (const { geo, color, look } of parts.sort((a, b) => a.geo.boundingBox!.max.z - b.geo.boundingBox!.max.z)) {
     const p = geo.attributes.position;
     ctx.beginPath();
     for (let i = 0; i < (geo.index?.count ?? p.count); i += 3) {
@@ -93,7 +93,7 @@ function flatCover(model: Model, scale: number, type: string) {
       ctx.lineTo(p.getX(c), p.getY(c));
       ctx.closePath();
     }
-    ctx.fillStyle = color;
+    ctx.fillStyle = look ?? color;
     ctx.fill();
   }
   return canvas.toDataURL(type, .94);

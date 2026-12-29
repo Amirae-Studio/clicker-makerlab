@@ -1,5 +1,6 @@
 "use client";
-import { ColorPick, Slider } from "./ui";
+import { ColorPick, PaletteContext, Slider } from "./ui";
+import type { PickerPalette } from "@/lib/colors";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { SceneCanvas } from "./SceneCanvas";
 import { Html, OrbitControls, ContactShadows } from "@react-three/drei";
@@ -25,7 +26,8 @@ type DragApi = {
   end: (e: ThreeEvent<PointerEvent>) => void;
 };
 
-const textId = (key: string) => (key.startsWith("txt-") ? key.slice(4) : key.startsWith("halo-") ? key.slice(5) : null);
+// a shade's under layer belongs to the same lettering or picture piece as the layer on top of it
+const textId = (key: string) => /^(?:txt|halo)-(.+?)(?:-under)?$/.exec(key)?.[1] ?? null;
 
 /** the pieces of the picture picked for editing (one or many) */
 export type Picked = { idx: number; piece: number }[];
@@ -61,11 +63,11 @@ const FOCUS: Record<string, ViewId> = {
 const IN_HAND: [number, number, number] = [-0.12, 1, 0.62];
 const OVERVIEW: [number, number, number] = [0.42, 0.55, 0.72];
 /** clicking a part in 3D opens the tool that edits it */
-const OPENS: Record<string, string> = { shell: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "art", riser: "art" };
+const OPENS: Record<string, string> = { shell: "shell", charm: "charm", socket: "switch", cap: "switch", lid: "art", "lid-under": "art", "lid-look": "art", riser: "art" };
 
-const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
+const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?(?:-under)?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-export type PartColorCtrl = { value: string; onChange: (v: string) => void };
+export type PartColorCtrl = { value: string; palette: PickerPalette; onChange: (v: string) => void };
 export type PartSizeCtrl = { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void };
 
 function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, selectedPart, onPartSelect, partColor, partSize, portal }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void; selectedPart?: string | null; onPartSelect?: (key: string | null) => void; partColor?: PartColorCtrl; partSize?: PartSizeCtrl; portal?: React.RefObject<HTMLDivElement | null>; }) {
@@ -76,7 +78,10 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => (p.members ?? [ak]).some((m) => m.piece === q.piece && m.idx === q.idx)));
   const lastPicked = picked?.length ? picked[picked.length - 1] : undefined;
   const isPicked = ak !== null && !!lastPicked && (p.members ?? [ak]).some((m) => m.piece === lastPicked.piece && m.idx === lastPicked.idx);
-  const active = picked?.length ? isPicked : selectedPart === p.key;
+  // a mixed colour is two parts, and a mixed top has a face of its own: they are chosen as one
+  const host = p.key === "lid-look" || p.key === "lid-under" ? "lid" : p.key;
+  const chosen = picked?.length ? isPicked : selectedPart === p.key;
+  const active = chosen && !p.key.endsWith("-under");
   const tool = p.key.startsWith("sculpt-") ? "starters" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
   const selectable = !tid && ci === null && (!!opens || (!!onPartSelect && p.print && p.stage !== "support"));
@@ -109,13 +114,13 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
         onPointerMove={tid ? (e) => api!.move(e) : undefined}
         onPointerUp={tid ? (e) => api!.end(e) : undefined}
         onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); }
-          : selectable ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onPartSelect?.(p.key); if (opens) onOpen!(opens); } : undefined}
+          : selectable ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onPartSelect?.(host); if (opens) onOpen!(opens); } : undefined}
         onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }
           : selectable ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
         onPointerOut={tid || ci !== null || selectable ? () => { document.body.style.cursor = ""; } : undefined}>
         <meshPhysicalMaterial
-          key={clip.length} color={p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-          emissive={sel && !active ? "#d6336c" : "#66ffad"} emissiveIntensity={sel && !active ? 0.18 : glow ? .72 : 0}
+          key={clip.length} color={p.look ?? p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
+          emissive={sel && !chosen ? "#d6336c" : "#66ffad"} emissiveIntensity={sel && !chosen ? 0.18 : glow ? .72 : 0}
           clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
         />
       </mesh>
@@ -131,14 +136,15 @@ function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, s
         </group>
       )}
       {showBar && (
-        <Html portal={portal} position={anchor} center zIndexRange={[100, 0]}>
+        <Html portal={portal as React.RefObject<HTMLElement> | undefined} position={anchor} center zIndexRange={[100, 0]}>
           <div
             className="pointer-events-auto flex w-[280px] items-center gap-2 rounded-2xl border border-line bg-panel/95 p-2 shadow-soft backdrop-blur"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             onWheel={(e) => e.stopPropagation()}
           >
-            {partColor && <div className="shrink-0"><ColorPick compact value={partColor.value} onChange={partColor.onChange} /></div>}
+            {/* this renders in a React root of its own, which contexts don't reach */}
+            {partColor && <div className="shrink-0"><PaletteContext value={partColor.palette}><ColorPick compact value={partColor.value} onChange={partColor.onChange} /></PaletteContext></div>}
             {partSize && <div className="min-w-0 flex-1"><Slider label={partSize.label} value={partSize.value} min={partSize.min} max={partSize.max} step={partSize.step} unit={partSize.label === "Scale" ? "×" : "mm"} onChange={partSize.onChange} /></div>}
           </div>
         </Html>
@@ -200,7 +206,7 @@ function useTextDrag(selected: string | null, onSelect: (id: string | null) => v
 const CUT_OFFSET = .0137;
 function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
   const faces = useMemo(() => parts.flatMap(p => {
-    if (!["lid", "shell", "charm", "socket", "sculpt-crown"].includes(p.key)) return [];
+    if (!["lid", "shell", "charm", "socket", "lid-under", "sculpt-crown"].includes(p.key)) return [];
     const section = sliceMesh(p.geo.clone().rotateX(Math.PI / 2), y, p.key === "sculpt-crown" ? "solid" : "evenOdd");
     const shapes = toShapes(section);
     return shapes.length ? [{ key: p.key, shapes, color: p.color }] : [];

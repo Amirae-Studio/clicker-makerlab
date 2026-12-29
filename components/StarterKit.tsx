@@ -18,6 +18,8 @@ type Props = {
   model: Model | null;
   project: Project;
   onProject: (project: KitProject) => void;
+  /** the model on screen is recoloured to the user's filaments, so it can't be the shared thumbnail */
+  recoloured?: boolean;
 };
 
 const categoryOf = (item: KitItem): KitCategory => item.category ?? "Others";
@@ -42,7 +44,7 @@ function PreviewBuilder({ project, onBuilt }: {
   return null;
 }
 
-export default function StarterKit({ gallery, setGallery, model, project, onProject }: Props) {
+export default function StarterKit({ gallery, setGallery, model, project, onProject, recoloured }: Props) {
   const editable = !MAKERLAB_BUILD && process.env.NODE_ENV === "development" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const [items, setItems] = useState<KitItem[] | null>(null);
   const [pending, setPending] = useState(false);
@@ -106,7 +108,7 @@ export default function StarterKit({ gallery, setGallery, model, project, onProj
     try {
       const response = await fetch(endpoint, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...project, pro: addAs === "pro" || undefined, included: undefined, category: addTo, preview: render(project, model), name: !name || name === "my-clicker" ? fallback || "my-clicker" : name }),
+        body: JSON.stringify({ ...project, pro: addAs === "pro" || undefined, included: undefined, category: addTo, preview: recoloured ? undefined : render(project, model), name: !name || name === "my-clicker" ? fallback || "my-clicker" : name }),
       });
       if (!response.ok) throw new Error();
       setItems(null);

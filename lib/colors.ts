@@ -21,7 +21,8 @@ export const rgbHex = (c: { r: number; g: number; b: number }) => "#" + [c.r, c.
 export const colorOf = (a: Artwork, idx: number) => a.recolor[idx] ?? rgbHex(a.palette[idx] ?? { r: 128, g: 128, b: 128 });
 
 /** Keep unused artwork colours available alongside the presets, without repeating a filament. */
-export function pickerPalette(filaments: string[], art: Artwork | null) {
+export interface PickerPalette { filaments: string[]; more: string[]; /** set when only the user's own spools may be used: their names, in order */ names?: string[] }
+export function pickerPalette(filaments: string[], art: Artwork | null): PickerPalette {
   const artwork = art ? visibleLayers(art).map(layer => colorOf(art, layer.idx)) : [];
   const more = new Set([...artwork, ...SWATCHES].map(c => c.toLowerCase()));
   for (const c of filaments) more.delete(c.toLowerCase());

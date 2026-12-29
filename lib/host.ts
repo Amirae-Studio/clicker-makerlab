@@ -1,7 +1,10 @@
 import { createContext } from "react";
 
+/** The layer heights the shades can be made for, as MakerLab spells them. */
+export type LayerHeight = "0.08" | "0.12" | "0.16" | "0.2";
+
 export type HostFile = { fileName: string; coverImage: string; description?: string } & (
-  | { format: "obj"; buffer: ArrayBuffer; mtl: string }
+  | { format: "obj"; buffer: ArrayBuffer; mtl: string; printConfig?: { layerHeight: LayerHeight } }
   | { format: "zip"; buffer: ArrayBuffer }
 );
 

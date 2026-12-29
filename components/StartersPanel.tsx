@@ -15,7 +15,7 @@ import { Btn, cx } from "./ui";
 const previewStyle = (id: Starter) => ({ "--preview-bg": STARTERS[id].background } as CSSProperties);
 
 /** Ready-made clickers to start from, and the settings of the 3D one that is open. */
-export default function StartersPanel({ open, model, building, set, project, onProject, onStarter, onCustomise }: {
+export default function StartersPanel({ open, model, building, set, project, onProject, onStarter, onCustomise, recoloured }: {
   /** The panel stays mounted while it is closed, so the gallery keeps its place. */
   open: boolean;
   model: Model | null;
@@ -27,6 +27,8 @@ export default function StartersPanel({ open, model, building, set, project, onP
   onStarter: (id: Starter) => Promise<boolean>;
   /** picture clickers are changed in the Custom panel */
   onCustomise: () => void;
+  /** the model is recoloured to the user's filaments */
+  recoloured?: boolean;
 }) {
   const { design } = project, { starter } = design;
   const [gallery, setGallery] = useState<Gallery>("models");
@@ -61,7 +63,7 @@ export default function StartersPanel({ open, model, building, set, project, onP
   return (
     <div ref={root}>
       <div className="space-y-4 px-4 py-4">
-        <StarterKit model={building ? null : model} gallery={gallery} setGallery={setGallery} project={project}
+        <StarterKit model={building ? null : model} gallery={gallery} setGallery={setGallery} project={project} recoloured={recoloured}
           onProject={async (item) => { if (await onProject(item)) setPicked(item.name); }} />
         {gallery === "models" && STARTER_GROUPS.map(({ heading, ids }) => (
           <section key={heading} aria-label={heading} className="space-y-2">
