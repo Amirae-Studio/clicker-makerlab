@@ -6,6 +6,7 @@
 import type { Font } from "opentype.js";
 import { artInMm, buildModel, type Model } from "./build";
 import { loadModels } from "./models";
+import { loadIceCream } from "./iceCreamModels";
 import { loadCherryMx } from "./cherryMx";
 import { checkFit, optimizeFit, type FitResult } from "./fitCheck";
 import { loadFont } from "./fonts";
@@ -63,6 +64,7 @@ async function handle({ id, design, art, locked }: BuildRequest) {
   const t0 = performance.now();
   const models = await modelsP;
   if (!models) throw new Error("Could not load the switch parts. Reload the page to retry.");
+  if (design.starter === "icecream") models.iceCream = await loadIceCream(design);
   const fam = [...new Set([...design.texts.map((t) => t.font), design.under.text ? design.under.font : ""].filter((f) => f && !fonts.has(f) && !badFonts.has(f)))];
   const missing: string[] = [];
   await Promise.all(fam.map((f) => loadFont(f).then((font) => fonts.set(f, font)).catch(() => { badFonts.add(f); missing.push(f); })));

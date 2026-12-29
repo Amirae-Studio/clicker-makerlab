@@ -3,8 +3,9 @@ import { type Paths, circle, roundRect, union, subtract, toPts, toShapes } from 
 
 /** Build one closed socket, with ledges at each bore change. The dimensions
  * below are in the OBJ's local XY frame, relative to its mounting flange.
+ * A tall base can start the block at `bottom`, inside its solid foot.
  * Keep the two latch pockets below a narrow lip, so the clips can engage. */
-export function mxSocket(foot: Paths, plate: number, dome: boolean, fit: number) {
+export function mxSocket(foot: Paths, plate: number, dome: boolean, fit: number, bottom = 0) {
   const slack = (fit - 1) * 14;
   const neck = 14.14 + slack;
   const opening = roundRect(0, 0, neck, neck, .09);
@@ -37,8 +38,8 @@ export function mxSocket(foot: Paths, plate: number, dome: boolean, fit: number)
       });
     }
   };
-  face(foot, 0, false);
-  sides(foot, 0, top, false);
+  face(foot, bottom, false);
+  sides(foot, bottom, top, false);
   let last: Paths = [];
   for (const [hole, from, to] of [
     [pins, plate - 8.04, plate - 5.3],

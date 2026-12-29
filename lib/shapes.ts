@@ -8,13 +8,13 @@ export type ShapeId =
 
 export const MAIN_SHAPES: ShapeId[] = ["traced", "circle", "squircle", "heart", "star", "gem", "shield", "arch"];
 export const ALL_SHAPES: { id: ShapeId; label: string }[] = [
-  { id: "traced", label: "Hug the art" }, { id: "circle", label: "Coin" }, { id: "squircle", label: "Tile" },
-  { id: "heart", label: "Love" }, { id: "star", label: "Twinkle" }, { id: "gem", label: "Gem" },
-  { id: "shield", label: "Crest" }, { id: "arch", label: "Doorway" }, { id: "cloud", label: "Cloud" },
-  { id: "flower", label: "Bloom" }, { id: "blob", label: "Jelly" }, { id: "egg", label: "Egg" },
-  { id: "bubble", label: "Chat" }, { id: "paw", label: "Paw" }, { id: "kitty", label: "Kitty" },
-  { id: "bear", label: "Teddy" }, { id: "drop", label: "Drop" }, { id: "badge", label: "Seal" },
-  { id: "leaf", label: "Leaf" }, { id: "ticket", label: "Ticket" }, { id: "diamond", label: "Kite" },
+  { id: "traced", label: "Picture" }, { id: "circle", label: "Circle" }, { id: "squircle", label: "Square" },
+  { id: "heart", label: "Heart" }, { id: "star", label: "Star" }, { id: "gem", label: "Gem" },
+  { id: "shield", label: "Shield" }, { id: "arch", label: "Arch" }, { id: "cloud", label: "Cloud" },
+  { id: "flower", label: "Flower" }, { id: "blob", label: "Blob" }, { id: "egg", label: "Egg" },
+  { id: "bubble", label: "Bubble" }, { id: "paw", label: "Paw" }, { id: "kitty", label: "Cat" },
+  { id: "bear", label: "Bear" }, { id: "drop", label: "Drop" }, { id: "badge", label: "Badge" },
+  { id: "leaf", label: "Leaf" }, { id: "ticket", label: "Ticket" }, { id: "diamond", label: "Diamond" },
   { id: "moon", label: "Moon" }, { id: "pill", label: "Pill" }, { id: "bunny", label: "Bunny" },
 ];
 

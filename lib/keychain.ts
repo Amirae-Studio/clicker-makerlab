@@ -77,17 +77,26 @@ function frame(outline: Paths, angle: number, radius: number) {
   return { centre: points[index], angle: Math.cos(normal - angle) > .5 ? normal : angle };
 }
 
-export function keychain(outline: Paths, cavity: Paths, d: Design, shellH: number, texture: number, bowl?: ShellOpts["bowl"]) {
+export function keychain(outline: Paths, cavity: Paths, d: Design, shellH: number, texture: number, bowl?: ShellOpts["bowl"], lowest = 0,
+  /** The solid foot of a cone to hang the loop from: its top, and its radius at each height. */
+  foot?: { top: number; radius: (z: number) => number }) {
   const { ring, hole, thick, lift } = d.charm;
-  const limit = shellH - (d.shell.skirt ? d.fit.travel + 2.2 : .4);
+  const limit = foot ? foot.top : shellH - .4;
   const thickness = Math.min(thick, limit);
-  const raised = Math.max(0, limit - thickness) * lift;
+  // A cone is too narrow below its cup, so the slider covers the cup only.
+  const start = foot ? 0 : Math.max(0, Math.min(lowest, limit - thickness));
+  const raised = start + Math.max(0, limit - thickness - start) * lift;
   // For a low loop on a cup or pot, anchor to the bore where the top of
   // the loop meets the wall. Below this height the vessel only gets narrower.
   if (bowl?.inner) {
     const inset = bowl.depth * Math.max(0, 1 - (raised + thickness) / bowl.height) ** 1.85;
     outline = offset(outline, -inset);
     cavity = offset(cavity, -inset);
+  }
+  const hold = foot?.radius(raised) ?? 0;
+  if (foot) {
+    outline = offset(outline, hold - bounds(outline)!.w / 2);
+    cavity = [];
   }
   const { centre: [px, py], angle } = frame(outline, d.charm.angle * Math.PI / 180, ring);
   const c = Math.cos(angle), s = Math.sin(angle);
@@ -108,7 +117,8 @@ export function keychain(outline: Paths, cavity: Paths, d: Design, shellH: numbe
     const a = Math.PI * (i / 48 - .5);
     return [root + length * Math.cos(a), width * Math.sin(a)];
   });
-  const back = -Math.max(3, d.shell.wall + 1.5);
+  // A foot narrows further down, so root the end of the ramp deep inside it.
+  const back = foot ? -Math.min(8, hold - 1) : -Math.max(3, d.shell.wall + 1.5);
   const outer = fromPoints([[[back, -ring - 1], ...arch(ring, reach), [back, ring + 1]]]);
   const slot = fromPoints([arch(halfWidth, depth)]);
   // Sink both roots into the shell while keeping clear of the moving lid.

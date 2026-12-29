@@ -1,4 +1,3 @@
-import { prepareVTracer } from "./lib/prepare-vtracer";
 import type { NextConfig } from "next";
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD } from "next/constants";
 import { copyFileSync, mkdirSync, readdirSync, statSync } from "node:fs";
@@ -11,6 +10,7 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  outputFileTracingIncludes: { "/api/starter-kits": ["./starter-kits/*.json"] },
   turbopack: {
     rules: {
       "*.css": {
@@ -23,7 +23,6 @@ const nextConfig: NextConfig = {
 
 export default function config(phase: string) {
   if (phase === PHASE_DEVELOPMENT_SERVER || phase === PHASE_PRODUCTION_BUILD) {
-    prepareVTracer(process.cwd());
     // Serve individual SVGs locally without bundling the whole collection into the editor.
     const source = join(process.cwd(), "node_modules/twemoji-svg/dist");
     const dest = join(process.cwd(), "public/twemoji");

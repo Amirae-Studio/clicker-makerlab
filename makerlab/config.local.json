@@ -1,0 +1,74 @@
+{
+  "appId": "clicker-labs",
+  "name": "Clicker Labs",
+  "entryUrl": "http://localhost:5174/",
+  "capabilities": ["export", "requestAccess"],
+  "membershipType": "partial_buyout",
+  "membership": {
+    "status": "unpurchased",
+    "functionKeys": []
+  },
+  "priceInfo": {
+    "functions": [
+      {
+        "functionKey": "pro_pack",
+        "functionName": "Clicker Labs Pro",
+        "originPrice": 14990,
+        "originPriceDisplay": {
+          "amount": 14990,
+          "currency": "USD",
+          "currencySign": "$"
+        },
+        "discountConfig": {
+          "discountPrice": 14990,
+          "discountPriceDisplay": {
+            "amount": 14990,
+            "currency": "USD",
+            "currencySign": "$"
+          },
+          "startTime": 0,
+          "endTime": 0
+        }
+      },
+      {
+        "functionKey": "commercial_eeee",
+        "functionName": "Commercial License",
+        "originPrice": 59000,
+        "originPriceDisplay": {
+          "amount": 59000,
+          "currency": "USD",
+          "currencySign": "$"
+        },
+        "discountConfig": {
+          "discountPrice": 59000,
+          "discountPriceDisplay": {
+            "amount": 59000,
+            "currency": "USD",
+            "currencySign": "$"
+          },
+          "startTime": 0,
+          "endTime": 0
+        },
+        "permissionScope": "<p>Permission to sell physical prints of clickers made with Clicker Labs. Digital files (STL, 3MF and project files) may not be sold or shared.</p><p>This covers only what Clicker Labs provides. You need the rights to any picture, logo or character you add yourself.</p><p><strong>Attribution required</strong> for clickers made with emoji: \"Emoji artwork: Twemoji by Twitter and other contributors, CC BY 4.0\".</p>"
+      }
+    ]
+  },
+  "csp": {
+    "script-src": "'self' 'unsafe-inline'",
+    "style-src": "'self' 'unsafe-inline'",
+    "img-src": "'self' data: blob:",
+    "font-src": "'self' https://cdn.jsdelivr.net",
+    "worker-src": "'self'",
+    "connect-src": "'self' data: https://cdn.jsdelivr.net ws://localhost:5174"
+  },
+  "sandboxOverrides": {
+    "allowScripts": true,
+    "allowSameOrigin": true,
+    "allowDownloads": false,
+    "allowForms": false,
+    "allowPopups": true,
+    "allowPopupsToEscapeSandbox": true,
+    "allowStorageAccessByUserActivation": false
+  },
+  "permissionsOverrides": { "localFonts": false }
+}

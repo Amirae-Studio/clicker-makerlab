@@ -1,9 +1,10 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import { Car, ChevronLeft, ChevronRight, Flag, Hand, Heart, Lightbulb, PawPrint, Search, Smile, Sparkles, Trophy, Utensils, X } from "lucide-react";
 import data from "emojibase-data/en/compact.json";
-import { twemojiUrl } from "@/lib/vectorize";
+import { MAKERLAB_BUILD } from "@/lib/assets";
+import { loadTwemojiPack, twemojiFromPack, twemojiUrl } from "@/lib/vectorize";
 import { cx } from "./ui";
 
 type Emoji = (typeof data)[number];
@@ -45,6 +46,15 @@ export default function EmojiPicker({ selected, busy, onPick }: Props) {
   const [category, setCategory] = useState(categories[0]);
   const [input, setInput] = useState("");
   const [page, setPage] = useState(0);
+  const [pack, setPack] = useState<Record<string, string> | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!MAKERLAB_BUILD) return;
+    let alive = true;
+    loadTwemojiPack().then(p => { if (alive) setPack(p); }, () => { if (alive) setFailed(true); });
+    return () => { alive = false; };
+  }, []);
+  const picture = (hexcode: string) => !MAKERLAB_BUILD ? twemojiUrl(hexcode) : pack && twemojiFromPack(pack, hexcode);
   const query = input.trim().toLowerCase();
   const results = query ? search(query) : category.group === -1 ? featured
     : catalog.filter(e => e.group === category.group || (category.group === 1 && e.group === 2));
@@ -55,12 +65,13 @@ export default function EmojiPicker({ selected, busy, onPick }: Props) {
 
   const tile = (emoji: Emoji) => {
     const active = selected === emoji.hexcode;
+    const src = picture(emoji.hexcode);
     return (
       <button key={emoji.hexcode} type="button" disabled={busy} title={emoji.label} aria-pressed={active}
         onClick={() => onPick(emoji.hexcode, emoji.label)}
         className={cx("grid aspect-square place-items-center rounded-xl transition focus-visible:outline-accent disabled:cursor-wait",
           active ? "bg-accent-soft ring-2 ring-accent" : "bg-sunk hover:scale-105 hover:bg-line")}>
-        <Image unoptimized src={twemojiUrl(emoji.hexcode)} alt={emoji.label} width={29} height={29} />
+        {src && <Image unoptimized src={src} alt={emoji.label} width={29} height={29} />}
       </button>
     );
   };
@@ -97,6 +108,7 @@ export default function EmojiPicker({ selected, busy, onPick }: Props) {
           </div>
         )}
       </div>
+      {failed && <p role="alert" className="text-center text-xs text-muted">Couldn’t load the emoji pictures. Reopen this tab to try again.</p>}
       {results.length ? <div className="grid grid-cols-6 gap-1.5">{visible.map(tile)}</div> :
         <p className="py-4 text-center text-xs text-muted">Try another name or paste an emoji.</p>}
       {family?.skins && (

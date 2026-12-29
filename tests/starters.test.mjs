@@ -9,13 +9,15 @@ import "tsx";
 const { buildModel } = await import("../lib/build.ts");
 const { area, bounds, offset, subtract, inside, sliceMesh, intersect } = await import("../lib/geom.ts");
 const { loadModels } = await import("../lib/models.ts");
+const { loadIceCream } = await import("../lib/iceCreamModels.ts");
 const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
-const { STARTER_IDS } = await import("../lib/starters.ts");
+const { STARTER_IDS, STARTER_GROUPS } = await import("../lib/starters.ts");
 const { export3mf, exportStlZip, printGroups } = await import("../lib/export3mf.ts");
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async file => new Response(readFileSync("public" + file));
-const models = await loadModels().finally(() => { globalThis.fetch = originalFetch; });
+const models = await loadModels();
+models.iceCream = await loadIceCream(starterDesign("icecream")).finally(() => { globalThis.fetch = originalFetch; });
 const build = design => buildModel({ design, art: null, artGeo: null, fonts: new Map(), models, lockedOutline: null, tile: null });
 
 // Match the 3MF writer's precision. Closed parts have two oppositely
@@ -51,6 +53,16 @@ function checkPocket(geo, bottom, scale = 1, mxClearance = false) {
   assert.equal(sliceMesh(geo, bottom + 4.4).length, 1);
   return cross;
 }
+
+test("the 3D gallery lists each active model once and retired projects still open", () => {
+  assert.equal(STARTER_GROUPS[0].heading, "Food & drinks");
+  const retired = ["capybara", "turtle", "axolotl"];
+  const gallery = STARTER_GROUPS.flatMap(group => group.ids);
+  assert.deepEqual(gallery.sort(), STARTER_IDS.filter(id => !retired.includes(id)).sort());
+  for (const id of retired) {
+    assert.equal(migrateDesign(JSON.parse(JSON.stringify(starterDesign(id)))).starter, id);
+  }
+});
 
 for (const id of STARTER_IDS) {
   test(id + " has a sculpted, sliding top and a fitted MX base", () => {
@@ -88,7 +100,8 @@ for (const id of STARTER_IDS) {
             assert.ok(!inside(m.lidOutline, pos.getX(i), pos.getY(i)), p.key + " obstructs the button");
         }
       }
-      if (p.stage !== "lid") continue;
+      // These slide down around the rim. Their own tests sweep them.
+      if (p.stage !== "lid" || id === "burger" || id === "macaron") continue;
       const pos = p.geo.attributes.position;
       for (let i = 0; i < pos.count; i++) {
         if (pos.getZ(i) <= m.dims.shellH + m.dims.travel)
@@ -205,12 +218,7 @@ test("paw pads clear the fixed claws and toe beans", () => {
   assert.ok(bear.part("toes").geo.attributes.position.count > dog.part("toes").geo.attributes.position.count);
 });
 
-test("biscuit filling and the frying pan stay on the base", () => {
-  const mac = variant("macaron", { filling: 8, sprinkles: 0, face: "None" });
-  assert.ok(!mac.part("face") && !mac.part("sugar0"));
-  assert.equal(mac.part("filling").stage, "shell");
-  const box = mac.part("filling").geo.boundingBox;
-  assert.equal(Math.round(box.max.z - box.min.z), 8);
+test("the frying pan stays on the base", () => {
   const egg = variant("egg", { pan: true, white: "Flower", yolk: 65, face: "Silly" });
   assert.equal(egg.part("pan").stage, "shell");
   assert.equal(egg.part("white").stage, "shell");
@@ -262,8 +270,8 @@ test("all sculpted starters export both the moving and stationary parts to STL a
   }
 });
 
-test("overhanging cap details and biscuit edges clear the stationary rim at maximum press", () => {
-  for (const [id, names] of [["macaron", ["crown", "sugarEdge"]], ["mushroom", ["crown", "gills"]], ["panic", ["grip"]]]) {
+test("overhanging cap details clear the stationary rim at maximum press", () => {
+  for (const [id, names] of [["mushroom", ["crown", "gills"]], ["panic", ["grip"]]]) {
     const { m, part } = variant(id, {});
     const high = Math.max(...m.parts.filter(p => p.stage === "shell").map(p => p.geo.boundingBox.max.z));
     for (const name of names) assert.ok(part(name).geo.boundingBox.min.z - m.dims.travel > high, name);
@@ -282,28 +290,26 @@ test("a thin cup handle stays outside the button path", () => {
   }
 });
 
-test("the solid floor surrounds the socket across a colour split and preserves the feet", () => {
-  const d = structuredClone(DEFAULT_DESIGN);
+test("the solid floor surrounds the socket and preserves the feet", () => {
+  const d = starterDesign("macaron");
   d.fit.mxClearance = true;
   d.under.feet = true;
-  d.shell.band = true;
-  d.shell.bandHeight = 7;
   const hollow = build(d);
   assert.equal(hollow.dims.floorZ, d.under.floor);
   d.shell.fill = true;
   const filled = build(d);
   const part = (m, key) => m.parts.find(p => p.key === key);
   const section = (m, key, z) => sliceMesh(part(m, key).geo, z);
-  for (const key of ["shell", "band"]) checkEdges(part(filled, key));
+  checkEdges(part(filled, "shell"));
   assert.deepEqual(section(filled, "shell", .51), section(hollow, "shell", .51));
   assert.deepEqual(filled.feet, hollow.feet);
-  for (const [key, z] of [["shell", 5.1], ["band", 11.2]]) {
-    const deck = section(filled, key, z);
+  for (const z of [5.1, 11.2]) {
+    const deck = section(filled, "shell", z);
     assert.ok(inside(deck, 14, 0));
     assert.ok(!inside(deck, ...filled.mech));
-    assert.ok(!inside(section(hollow, key, z), 14, 0));
+    assert.ok(!inside(section(hollow, "shell", z), 14, 0));
   }
-  assert.ok(!inside(section(filled, "band", filled.dims.floorZ + .1), 14, 0));
+  assert.ok(!inside(section(filled, "shell", filled.dims.floorZ + .1), 14, 0));
   assert.deepEqual(part(filled, "socket").geo.attributes.position.array, part(hollow, "socket").geo.attributes.position.array);
 });
 
@@ -332,4 +338,19 @@ test("the loop has a through slot and only sloping or bed-supported lower faces"
     assert.ok(area(intersect(tab, base)) > 1, id + " attaches to shell");
     assert.ok(!m.notes.some(note => note.includes("needs a little support")));
   }
+});
+
+test("projects saved with an accent band or cover skirt open without them", () => {
+  const saved = JSON.parse(JSON.stringify(DEFAULT_DESIGN));
+  Object.assign(saved.shell, { band: true, bandHeight: 4, skirt: true });
+  saved.colors.band = "#123456";
+  saved.fit.guide = false;
+  const d = migrateDesign(saved);
+  assert.deepEqual(Object.keys(d.shell).sort(), Object.keys(DEFAULT_DESIGN.shell).sort());
+  assert.deepEqual(Object.keys(d.colors).sort(), Object.keys(DEFAULT_DESIGN.colors).sort());
+  assert.ok(d.fit.guide, "a skirted button stood above its shell, so it opens as the raised type");
+  assert.ok(!build(d).parts.some(p => p.key === "band" || p.key === "skirt"));
+  assert.equal(saved.shell.skirt, true, "the file's own data is left alone");
+  saved.shell.skirt = false;
+  assert.equal(migrateDesign(saved).fit.guide, false);
 });

@@ -1,0 +1,5 @@
+/* The website gets these from next/font. Here they ship with the build. */
+:root {
+  --font-body: "Schibsted Grotesk Variable";
+  --font-fredoka: "Fredoka Variable";
+}

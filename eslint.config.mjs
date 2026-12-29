@@ -9,10 +9,11 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
-    "public/vtracer/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
+    "dist/**",
+    "makerlab/sdk/**",
   ]),
 ]);
 

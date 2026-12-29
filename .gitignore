@@ -17,10 +17,11 @@
 /.next/
 /out/
 /public/twemoji/
-/public/vtracer/
 
 # production
 /build
+/dist/
+/dist.zip
 
 # misc
 .DS_Store

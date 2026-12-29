@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useRef, useState } from "react";
 import { bounds, circle, fromPoints, sliceMesh, toSvgD, union, type Paths } from "@/lib/geom";
+import { isPlant } from "@/lib/starters";
 import type { Model, Part } from "@/lib/build";
 import type { Artwork, Design } from "@/lib/types";
 import { Move } from "lucide-react";
@@ -33,7 +34,15 @@ function projectDetail({ geo }: Part) {
     const e = pos.getX(i + 2), f = pos.getY(i + 2);
     if ((c - a) * (f - b) > (d - b) * (e - a)) triangles.push([[a, b], [c, d], [e, f]]);
   }
-  return toSvgD(fromPoints(triangles));
+  // Joining small groups first is several times faster on dense sculpts.
+  let groups: Paths[] = [];
+  for (let i = 0; i < triangles.length; i += 400) groups.push(fromPoints(triangles.slice(i, i + 400)));
+  while (groups.length > 1) {
+    const joined: Paths[] = [];
+    for (let i = 0; i < groups.length; i += 4) joined.push(union(groups.slice(i, i + 4).flat()));
+    groups = joined;
+  }
+  return toSvgD(groups[0] ?? []);
 }
 
 /** Flat top-down editor: drag lettering, artwork and the switch around. */
@@ -50,11 +59,12 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
     .filter(p => p.key.startsWith("sculpt-") && !["sculpt-neck", "sculpt-gills", "sculpt-sugarEdge", "sculpt-crumb", "sculpt-biscuit", "sculpt-gasket"].includes(p.key))
     .sort((a, b) => Number(a.stage === "lid") - Number(b.stage === "lid"))
     .map(p => {
-      if (p.key !== "sculpt-crown") return { key: p.key, color: p.color, path: projectDetail(p) };
+      if (p.key !== "sculpt-crown" || isPlant(design.starter)) return { key: p.key, color: p.color, path: projectDetail(p) };
       // Most crowns match the plate. Only slice the ones with a different footprint.
       if (!p.geo.boundingBox) p.geo.computeBoundingBox();
       const box = p.geo.boundingBox!;
-      const path = design.starter === "mushroom" || design.starter === "macaron" ? circle(0, 0, box.max.x, 128)
+      const path = design.starter === "mushroom" || design.starter === "burger" ? circle(0, 0, box.max.x, 128)
+        : design.starter === "macaron" ? sliceMesh(p.geo, box.min.z + 3.7, "solid")
         : design.starter === "paw" || design.starter === "egg" ? sliceMesh(p.geo, box.min.z + .1) : [];
       return { key: p.key, color: p.color, path: toSvgD(path) };
     }), [model, design.starter]);
@@ -133,7 +143,7 @@ function TopDown({ model, design, selected, onSelect, onMoveText, onMoveArt, onM
         {/* artwork: drag to move it, click a colour to edit it */}
         <g className={artMovable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"}>
           {model.regions.map((r) => (
-            <path key={`${r.idx}-${r.piece ?? "x"}`} d={D(r.paths)} fill={r.color} fillRule="evenodd"
+            <path key={`${r.idx}-${r.piece ?? "x"}`} d={D(r.paths)} fill={r.color} fillRule="evenodd" stroke={r.color} strokeWidth={unit * .5} strokeLinejoin="round"
               onPointerDown={(e) => start(e, { kind: artMovable ? "art" : "pick", idx: r.idx, piece: r.piece, ox: design.shape.artX, oy: design.shape.artY })} />
           ))}
           {model.regions.filter((r) => picked.some((q) => r.idx === q.idx && r.piece === q.piece)).map((r) => (

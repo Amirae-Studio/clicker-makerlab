@@ -9,6 +9,7 @@ Object.assign(globalThis, { DOMParser, XMLSerializer });
 const { makeSvg } = await import("../lib/vectorize.ts");
 const { buildModel, artInMm } = await import("../lib/build.ts");
 const { loadModels } = await import("../lib/models.ts");
+const { loadIceCream } = await import("../lib/iceCreamModels.ts");
 const { parseCherryMx, MX_STROKE } = await import("../lib/cherryMx.ts");
 const { checkFit, optimizeFit } = await import("../lib/fitCheck.ts");
 const { DEFAULT_DESIGN, migrateDesign, starterDesign } = await import("../lib/types.ts");
@@ -16,7 +17,8 @@ const { STARTER_IDS } = await import("../lib/starters.ts");
 
 const originalFetch = globalThis.fetch;
 globalThis.fetch = async file => new Response(readFileSync("public" + file));
-const models = await loadModels().finally(() => { globalThis.fetch = originalFetch; });
+const models = await loadModels();
+models.iceCream = await loadIceCream(starterDesign("icecream")).finally(() => { globalThis.fetch = originalFetch; });
 const mx = parseCherryMx(readFileSync("public/models/cherry_mx_reference_2020.obj", "utf8"));
 const svg = readFileSync("node_modules/twemoji-svg/dist/1f340.svg", "utf8");
 const clover = { ...await makeSvg(svg, "clover", "emoji"), twemoji: "1F340" };
@@ -60,6 +62,11 @@ test("all sculpted starter pockets clear the MX switch after optimization", () =
     const d = starterDesign(id);
     if (d.fit.mxClearance) assert.deepEqual(checkFit(build(d), mx), [], id);
     d.fit.mxClearance = false;
+    // A cone raises its switch on a solid foot, so its socket always has the clearance.
+    if (id === "icecream") {
+      assert.deepEqual(checkFit(build(d), mx), [], id);
+      continue;
+    }
     const { m, repaired } = verifyRepair(d, build);
     assert.deepEqual(repaired.lidOutline, m.lidOutline, id);
   }
