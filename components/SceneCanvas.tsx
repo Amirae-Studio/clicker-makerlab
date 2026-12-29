@@ -6,6 +6,7 @@ import { webglContext } from "@/lib/webgl";
 
 extend({
   Group: THREE.Group, Mesh: THREE.Mesh, Color: THREE.Color,
+  LineSegments: THREE.LineSegments, LineBasicMaterial: THREE.LineBasicMaterial,
   BoxGeometry: THREE.BoxGeometry, ShapeGeometry: THREE.ShapeGeometry,
   MeshStandardMaterial: THREE.MeshStandardMaterial, MeshBasicMaterial: THREE.MeshBasicMaterial,
   MeshPhysicalMaterial: THREE.MeshPhysicalMaterial, OrthographicCamera: THREE.OrthographicCamera,

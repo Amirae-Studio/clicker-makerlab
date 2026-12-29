@@ -578,7 +578,8 @@ export function buildModel(inp: BuildInput): Model {
   }
 
   /* ---------- lid ---------- */
-  const lidWant = baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.starter === "egg" || d.starter === "mushroom" ? d.colors.shell : d.colors.lid;
+  // limited to the user's filaments, a colour given to the top itself has to be mixed like any other
+  const lidWant = paint && d.partColors?.lid ? d.partColors.lid : baseIdx >= 0 && art ? colorOf(art, baseIdx) : d.starter === "egg" || d.starter === "mushroom" ? d.colors.shell : d.colors.lid;
   const inlayD = Math.min(0.8, lidT - 0.8);
   const lidFoot = squareAt(mech, recessed ? 16.48 : dome ? 18 : 6, recessed ? 1.4 : 2, mechA);
   const fitsLid = area(subtract(lidFoot, lidOutline)) <= (recessed ? .001 : .4);
@@ -869,9 +870,29 @@ export function buildModel(inp: BuildInput): Model {
     } else warnings.push("The keychain loop cannot attach here. Move it along the wall or reduce the ring size.");
   }
 
+  if (d.partColors || d.partSizes) {
+    const center = new THREE.Vector3();
+    for (const p of parts) {
+      const overrideColor = d.partColors?.[p.key];
+      if (overrideColor && !(lidPick && p.key === "lid")) p.color = overrideColor;
+      const scale = d.partSizes?.[p.key];
+      if (scale && scale !== 1 && p.key.startsWith("sculpt-")) {
+        p.geo.computeBoundingBox();
+        if (p.geo.boundingBox) {
+          p.geo.boundingBox.getCenter(center);
+          p.geo.translate(-center.x, -center.y, -center.z);
+          p.geo.scale(scale, scale, scale);
+          p.geo.translate(center.x, center.y, center.z);
+          p.geo.computeBoundingBox();
+          p.geo.computeVertexNormals();
+        }
+      }
+    }
+  }
+
   /* ---------- everything else is one filament right through ---------- */
   if (paint) {
-    const done = new Set(recipes.length ? parts.filter((p) => p.stage === "support" || (p.stage === "lid" && !d.starter)) : []);
+    const done = new Set(recipes.length ? parts.filter((p) => p.stage === "support" || (p.stage === "lid" && !d.starter && (p.key === "lid" || !d.partColors?.[p.key]))) : []);
     const rest = parts.filter((p) => p.print && !done.has(p));
     const wants = [...new Set(rest.map((p) => p.color.toLowerCase()))];
     const found = match(wants.map((want) => ({ want, options: plainOptions(paint) })), lidPick ? [{ want: lidWant, look: lidPick.look }] : []);

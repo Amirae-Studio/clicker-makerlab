@@ -167,3 +167,17 @@ test("saved filaments survive a reload and bad data does not", () => {
   assert.deepEqual(F.parsePrefs('{"spools":[{"id":"x","hex":"red"},{"id":"y","hex":"#FFFFFF","td":"abc"}],"layer":3}').spools, [{ id: "y", name: "", hex: "#ffffff", td: 4, on: true }]);
   assert.ok(F.shadeCard(paintOf(yellow, black, white, red)).length > 10);
 });
+
+test("colours given to single parts are printed with the user's filaments too", async () => {
+  const art = await emoji("1f981"), paint = paintOf(yellow, black, white, red);
+  const own = new Set(paint.spools.map((s) => s.hex));
+  const design = { ...structuredClone(DEFAULT_DESIGN), partColors: { shell: "#c62a30", lid: "#7d6a22" } };
+  const plain = build(design, art), m = build(design, art, paint);
+  const part = (model, key) => model.parts.find((p) => p.key === key);
+  assert.deepEqual([part(plain, "shell").color, part(plain, "lid").color], ["#c62a30", "#7d6a22"]);
+  assert.ok(printed(m).every((p) => own.has(p.color.toLowerCase())));
+  assert.equal(part(m, "shell").color, red.hex);
+  assert.equal(m.recipes.find((r) => r.parts.includes("Button top")).want, "#7d6a22");
+  const starter = { ...starterDesign("macaron"), partColors: { shell: "#c62a30" } };
+  assert.equal(part(buildModel({ design: starter, art: null, artGeo: null, fonts: new Map(), models, lockedOutline: null, tile: null, paint }), "shell").color, red.hex);
+});

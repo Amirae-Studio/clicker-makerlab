@@ -1,7 +1,9 @@
 "use client";
+import { ColorPick, PaletteContext, Slider } from "./ui";
+import type { PickerPalette } from "@/lib/colors";
 import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { SceneCanvas } from "./SceneCanvas";
-import { OrbitControls, ContactShadows } from "@react-three/drei";
+import { Html, OrbitControls, ContactShadows } from "@react-three/drei";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { starterDirection, type Starter } from "@/lib/starters";
@@ -65,31 +67,89 @@ const OPENS: Record<string, string> = { shell: "shell", charm: "charm", socket: 
 
 const artKey = (key: string) => { const m = /^art-(\d+)(?:-p(\d+))?(?:-under)?$/.exec(key); return m ? { idx: +m[1], piece: m[2] !== undefined ? +m[2] : undefined } : null; };
 
-function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void }) {
+export type PartColorCtrl = { value: string; palette: PickerPalette; onChange: (v: string) => void };
+export type PartSizeCtrl = { label: string; value: number; min: number; max: number; step: number; onChange: (v: number) => void };
+
+function PartMesh({ p, glow, clip, api, picked, onPick, frame = false, onOpen, selectedPart, onPartSelect, partColor, partSize, portal }: { p: Part; glow?: boolean; clip: THREE.Plane[]; api?: DragApi; picked?: Picked; onPick?: (k: { idx: number; piece?: number; add?: boolean }, at: THREE.Vector3) => void; frame?: boolean; onOpen?: (tab: string) => void; selectedPart?: string | null; onPartSelect?: (key: string | null) => void; partColor?: PartColorCtrl; partSize?: PartSizeCtrl; portal?: React.RefObject<HTMLDivElement | null>; }) {
   const tid = api ? textId(p.key) : null;
   const dragging = tid && api?.drag?.id === tid;
   const ak = artKey(p.key);
   const ci = ak ? ak.idx : null;
   const sel = (tid && api?.selected === tid) || (ak !== null && !!picked?.some((q) => (p.members ?? [ak]).some((m) => m.piece === q.piece && m.idx === q.idx)));
+  const lastPicked = picked?.length ? picked[picked.length - 1] : undefined;
+  const isPicked = ak !== null && !!lastPicked && (p.members ?? [ak]).some((m) => m.piece === lastPicked.piece && m.idx === lastPicked.idx);
+  // a mixed colour is two parts, and a mixed top has a face of its own: they are chosen as one
+  const host = p.key === "lid-look" || p.key === "lid-under" ? "lid" : p.key;
+  const chosen = picked?.length ? isPicked : selectedPart === p.key;
+  const active = chosen && !p.key.endsWith("-under");
   const tool = p.key.startsWith("sculpt-") ? "starters" : OPENS[p.key];
   const opens = !tid && ci === null && onOpen ? tool : undefined;
+  const selectable = !tid && ci === null && (!!opens || (!!onPartSelect && p.print && p.stage !== "support"));
+  const showBar = active && !!(partColor || partSize);
+  const { wireGeo, isSmall } = useMemo(() => {
+    if (!active) return { wireGeo: null, isSmall: false };
+    p.geo.computeBoundingBox();
+    const b = p.geo.boundingBox;
+    const small = !!b && Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z) < 18;
+    let geo: THREE.BufferGeometry = new THREE.EdgesGeometry(p.geo, small ? 12 : 24);
+    if (geo.attributes.position.count === 0) {
+      geo.dispose();
+      geo = new THREE.WireframeGeometry(p.geo);
+    }
+    return { wireGeo: geo, isSmall: small };
+  }, [active, p.geo]);
+  useEffect(() => () => { wireGeo?.dispose(); }, [wireGeo]);
+  const anchor = useMemo<[number, number, number]>(() => {
+    if (!showBar) return [0, 0, 0];
+    p.geo.computeBoundingBox();
+    const b = p.geo.boundingBox;
+    if (!b) return [0, 0, 0];
+    return [(b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, b.max.z + 14];
+  }, [p.geo, showBar]);
   return (
-    <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
-      position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
-      onPointerDown={tid ? (e) => { e.stopPropagation(); api!.start(tid, e); } : undefined}
-      onPointerMove={tid ? (e) => api!.move(e) : undefined}
-      onPointerUp={tid ? (e) => api!.end(e) : undefined}
-      onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); }
-        : opens ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onOpen!(opens); } : undefined}
-      onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }
-        : opens ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
-      onPointerOut={tid || ci !== null || opens ? () => { document.body.style.cursor = ""; } : undefined}>
-      <meshPhysicalMaterial
-        key={clip.length} color={p.look ?? p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
-        emissive={sel ? "#d6336c" : "#66ffad"} emissiveIntensity={sel ? 0.18 : glow ? .72 : 0}
-        clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
-      />
-    </mesh>
+    <group>
+      <mesh geometry={p.geo} castShadow receiveShadow userData={{ frame }}
+        position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}
+        onPointerDown={tid ? (e) => { e.stopPropagation(); api!.start(tid, e); } : undefined}
+        onPointerMove={tid ? (e) => api!.move(e) : undefined}
+        onPointerUp={tid ? (e) => api!.end(e) : undefined}
+        onClick={ak && onPick ? (e) => { if (e.delta > 4) return; e.stopPropagation(); const n = e.nativeEvent; onPick({ ...ak, add: n.shiftKey || n.ctrlKey || n.metaKey }, e.point.clone()); }
+          : selectable ? (e) => { if (e.delta > 4) return; e.stopPropagation(); onPartSelect?.(host); if (opens) onOpen!(opens); } : undefined}
+        onPointerOver={tid ? (e) => { e.stopPropagation(); document.body.style.cursor = "grab"; } : ci !== null && onPick ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; }
+          : selectable ? (e) => { e.stopPropagation(); document.body.style.cursor = "pointer"; } : undefined}
+        onPointerOut={tid || ci !== null || selectable ? () => { document.body.style.cursor = ""; } : undefined}>
+        <meshPhysicalMaterial
+          key={clip.length} color={p.look ?? p.color} roughness={p.key === "sculpt-face" ? .27 : p.stage === "switch" ? 0.35 : 0.5} metalness={p.key === "sw-pins" ? 0.8 : 0}
+          emissive={sel && !chosen ? "#d6336c" : "#66ffad"} emissiveIntensity={sel && !chosen ? 0.18 : glow ? .72 : 0}
+          clearcoat={p.key === "sculpt-face" ? .55 : p.stage === "switch" ? 0.3 : 0.15} clearcoatRoughness={p.key === "sculpt-face" ? .3 : .6} side={THREE.DoubleSide} clippingPlanes={clip} clipShadows
+        />
+      </mesh>
+      {wireGeo && (
+        <group position={dragging ? [api!.drag!.dx, api!.drag!.dy, 0] : [0, 0, 0]}>
+          <lineSegments geometry={wireGeo} renderOrder={2} raycast={() => null}>
+            <lineBasicMaterial color="#38bdf8" transparent opacity={isSmall ? 0.38 : 0.22} depthTest={false} depthWrite={false} clippingPlanes={clip} />
+          </lineSegments>
+          <lineSegments geometry={wireGeo} renderOrder={3} raycast={() => null}>
+            <lineBasicMaterial color="#0284c7" transparent opacity={0.95} depthWrite={false}
+              polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} clippingPlanes={clip} />
+          </lineSegments>
+        </group>
+      )}
+      {showBar && (
+        <Html portal={portal as React.RefObject<HTMLElement> | undefined} position={anchor} center zIndexRange={[100, 0]}>
+          <div
+            className="pointer-events-auto flex w-[280px] items-center gap-2 rounded-2xl border border-line bg-panel/95 p-2 shadow-soft backdrop-blur"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+          >
+            {/* this renders in a React root of its own, which contexts don't reach */}
+            {partColor && <div className="shrink-0"><PaletteContext value={partColor.palette}><ColorPick compact value={partColor.value} onChange={partColor.onChange} /></PaletteContext></div>}
+            {partSize && <div className="min-w-0 flex-1"><Slider label={partSize.label} value={partSize.value} min={partSize.min} max={partSize.max} step={partSize.step} unit={partSize.label === "Scale" ? "×" : "mm"} onChange={partSize.onChange} /></div>}
+          </div>
+        </Html>
+      )}
+    </group>
   );
 }
 
@@ -159,7 +219,7 @@ function SectionFaces({ parts, y }: { parts: Part[]; y: number }) {
   ));
 }
 
-function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, onSelect, onMoveText, picked, onPick, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { hardware: CherryMx | null; hand: THREE.BufferGeometry | null; press: React.RefObject<ActivePress | null> }) {
+function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, onSelect, onMoveText, picked, onPick, selectedPart, onPartSelect, partColor, partSize, portal, animKey, focus = null, inset = 0, onOpen, play = false, press }: Props & { hardware: CherryMx | null; hand: THREE.BufferGeometry | null; portal: React.RefObject<HTMLDivElement | null>; press: React.RefObject<ActivePress | null> }) {
   const clip = useMemo(() => (opts.slice ? [new THREE.Plane(new THREE.Vector3(0, 0, -1), CUT_OFFSET)] : []), [opts.slice]);
   const isolated = opts.isolated && !!hardware;
   const inHand = opts.hand && !!hand && !!model && !opts.exploded && !isolated;
@@ -204,7 +264,18 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
   const frame = (p: Part) => !!apart || inHand || showStarter || !!view?.frame(p.key, p.stage);
   // while playing, a click presses the button instead of picking or opening things
   const open = play ? undefined : onOpen;
-  const mesh = (p: Part) => <PartMesh key={p.key} p={p} clip={clip} frame={frame(p)} onOpen={open} />;
+  const mesh = (p: Part) => <PartMesh
+    key={p.key}
+    p={p}
+    clip={clip}
+    frame={frame(p)}
+    onOpen={open}
+    selectedPart={selectedPart}
+    onPartSelect={onPartSelect}
+    partColor={play ? undefined : partColor}
+    partSize={play ? undefined : partSize}
+    portal={portal}
+  />;
   const moving = useRef<THREE.Group>(null);
   const sections = useMemo(() => ({
     base: parts.filter(p => p.stage === "shell"),
@@ -230,7 +301,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
       <directionalLight position={[40, -120, 60]} intensity={0.9} />
 
       {/* print bed: a removable textured sheet on a heatbed */}
-      {!isolated && !inHand && <group position={[0, -0.01, 0]} onPointerDown={play ? undefined : () => { onSelect(null); onPick?.(null); }}>
+      {!isolated && !inHand && <group position={[0, -0.01, 0]} onClick={play ? undefined : (e) => { if (e.delta > 4) return; onSelect(null); onPick?.(null); onPartSelect(null); }}>
         <BuildPlate w={opts.bed.w} d={opts.bed.d} color={opts.plate} />
         <ContactShadows position={[0, 0.05, 0]} scale={Math.max(80, size * 3)} blur={2.2} opacity={0.45} far={60} />
       </group>}
@@ -254,7 +325,7 @@ function Scene({ model, starter, glow, opts, hardware, hand, mxName, selected, o
             <Lift to={capLift} x={apart} intro={intro} fly={flyBase * 0.9} delay={0.3}>{parts.filter((p) => p.stage === "cap").map((p) => mesh(p))}</Lift>
             <Lift to={lidLift} x={-apart} gref={lidRef} intro={intro} fly={flyBase * 1.3} delay={0.45}>
               {opts.slice && <SectionFaces parts={sections.lid} y={mech[1] - CUT_OFFSET} />}
-              {sections.lid.map((p) => <PartMesh key={p.key} glow={glow && ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(p.key)} p={p} clip={clip} frame={frame(p)} onOpen={open} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => {
+              {sections.lid.map((p) => <PartMesh key={p.key} glow={glow && ["lid", "sculpt-crown", "sculpt-hem", "sculpt-arms"].includes(p.key)} p={p} clip={clip} frame={frame(p)} onOpen={open} selectedPart={selectedPart} onPartSelect={onPartSelect} partColor={play ? undefined : partColor} partSize={play ? undefined : partSize} portal={portal} api={play ? undefined : api} picked={play ? undefined : picked} onPick={onPick && !play ? (k, at) => {
                 const l = lidRef.current?.worldToLocal(at);
                 if (!l) return;
                 // a part made of several joined pieces picks the one under the pointer
@@ -303,6 +374,10 @@ interface Props {
   glow?: boolean;
   model: Model | null; opts: ViewOpts; selected: string | null; onSelect: (id: string | null) => void; onMoveText: (id: string, dx: number, dy: number) => void;
   picked?: Picked; onPick?: (hit: PickHit | null) => void;
+  selectedPart: string | null;
+  onPartSelect: (key: string | null) => void;
+  partColor?: PartColorCtrl;
+  partSize?: PartSizeCtrl;
   /** a change of this key plays the assemble animation when the next model arrives */
   animKey?: string; building?: boolean;
   /** the open tool: the camera flies to the part it edits */
@@ -504,6 +579,7 @@ export default function Viewport3D(props: Props) {
   const has = props.model?.parts.some((p) => p.key.startsWith("txt-"));
   const { play = false, onPlayEnd } = props;
   const press = useRef<ActivePress | null>(null);
+  const portal = useRef<HTMLDivElement>(null);
   const [hardware, setHardware] = useState<CherryMx | null>(null);
   const [missing, setMissing] = useState(false);
   const [hand, setHand] = useState<THREE.BufferGeometry | null>(null);
@@ -521,9 +597,9 @@ export default function Viewport3D(props: Props) {
     return () => { active = false; };
   }, []);
   return (
-    <div className="absolute inset-0" style={{ visibility: props.active ? "visible" : "hidden" }}>
+    <div ref={portal} className="absolute inset-0" style={{ visibility: props.active ? "visible" : "hidden" }}>
       <SceneCanvas active={props.active} onUnavailable={props.onUnavailable}>
-        <Scene {...props} press={press} hardware={hardware} hand={hand} />
+        <Scene {...props} press={press} portal={portal} hardware={hardware} hand={hand} />
       </SceneCanvas>
       {missing && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">Cherry MX preview unavailable. Reload to retry.</p>}
       {noHand && wantsHand && <p role="alert" className="absolute bottom-16 left-1/2 -translate-x-1/2 rounded-lg bg-panel px-3 py-2 text-xs">The hand couldn’t load. Turn Scale off and on to retry.</p>}

@@ -13,7 +13,7 @@ import { HAND_CREDIT, HAND_LENGTH } from "@/lib/hand";
 import { readKitItem, type KitProject, type Project } from "@/lib/starterKits";
 import type { Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
-import { mmToArt } from "@/lib/build";
+import { mmToArt, type Part } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
 import { pickerPalette, replaceFilament } from "@/lib/colors";
 import { export3mf, exportStlZip, download, filamentColors, printGroups, readProjectFile, TWEMOJI_CREDIT, zipProject } from "@/lib/export3mf";
@@ -106,6 +106,7 @@ export default function Studio() {
     } catch { /* Keep the choice for this session if storage is blocked. */ }
   };
   const [selected, setSelected] = useState<string | null>(null);
+  const [selectedPart, setSelectedPart] = useState<string | null>(null);
   const [bedOpen, setBedOpen] = useState(false);
   const [exporting, setExporting] = useState<ExportState | null>(null);
   const exportId = useRef(0);
@@ -158,10 +159,11 @@ export default function Studio() {
 
   // picked pieces must still exist in the picture
   const pick = art ? picked.filter((q) => art.pieces?.[q.piece]?.idx === q.idx) : [];
-  const closePick = () => { setPicked([]); setMulti(false); };
+  const closePick = () => { setPicked([]); setMulti(false); setSelectedPart(null); };
   /** a click on the picture: pick that piece (Shift/Ctrl-click or "Select more" adds to the selection) */
   const onPick = (hit: PickHit | null) => {
     if (!hit || !art || !model?.artMap) { if (!multi) closePick(); return; }
+    setSelectedPart(null);
     const add = multi || !!hit.add;
     const keep = add ? pick : [];
     // drop edits that never changed anything (keeps the list short), but keep what stays selected
@@ -353,7 +355,7 @@ export default function Studio() {
   const plate = design.colors.plate === "auto" ? "#2b2e34" : design.colors.plate;
   const filaments = useMemo(() => model ? filamentColors(printGroups(model.parts)) : [], [model]);
   // Limited to the user's spools, the pickers offer those, plus the shades they make where shading works.
-  const shaded = !!paint?.shades && !design.starter && (tab === "art" || tab === "text" || pick.length > 0);
+  const shaded = !!paint?.shades && !design.starter && (tab === "art" || tab === "text" || pick.length > 0 || selectedPart === "lid");
   const palette = useMemo(() => paint
     ? { filaments: paint.spools.map((s) => s.hex), names: paint.spools.map((s) => spoolPrefs.spools.find((x) => x.id === s.id)?.name ?? ""), more: shaded ? shadeCard(paint) : [] }
     : pickerPalette(filaments, art), [paint, shaded, spoolPrefs.spools, filaments, art]);
@@ -361,6 +363,45 @@ export default function Studio() {
     if (building || from === to.toLowerCase()) return;
     reset({ name, locked, pro, included, ...replaceFilament(design, art, from, to) });
   };
+  const lastPick = art && pick.length > 0 ? pick[pick.length - 1] : undefined;
+  const pickedPartObj = lastPick && model ? model.parts.find((p) => p.key === `art-${lastPick.idx}-p${lastPick.piece}` || !!p.members?.some((m) => m.idx === lastPick.idx && m.piece === lastPick.piece)) : undefined;
+  const pickedPiece = lastPick && art ? art.pieces?.[lastPick.piece] : undefined;
+  const selectedPartObj = selectedPart && model ? model.parts.find((p) => p.key === selectedPart) : undefined;
+  const partColorEditable = !!selectedPartObj && selectedPartObj.print && selectedPartObj.stage !== "support"
+    && !selectedPartObj.key.startsWith("txt-") && !selectedPartObj.key.startsWith("halo-") && !selectedPartObj.key.startsWith("art-");
+  // the colour on screen; a mixed top shows it on a face of its own
+  const seen = (p: Part) => { const face = p.key === "lid" && model?.parts.find((q) => q.key === "lid-look") || p; return face.look ?? face.color; };
+  const partColor = lastPick && pickedPartObj && art
+    ? {
+        palette, value: seen(pickedPartObj),
+        onChange: (v: string) => setArt({ ...art, pieces: (art.pieces ?? []).map((e, i) => (i === lastPick.piece ? { ...e, color: v } : e)) }),
+      }
+    : selectedPart && selectedPartObj && partColorEditable
+      ? {
+          palette, value: seen(selectedPartObj),
+          onChange: (v: string) => setDesign((d) => ({ ...d, partColors: { ...d.partColors, [selectedPart]: v } })),
+        }
+      : undefined;
+  const partSize = lastPick && art
+    ? {
+        label: "Raise",
+        value: pickedPiece?.lift ?? 0,
+        min: 0,
+        max: 3,
+        step: 0.1,
+        onChange: (v: number) => setArt({ ...art, pieces: (art.pieces ?? []).map((e, i) => (i === lastPick.piece ? { ...e, lift: v } : e)) }),
+      }
+    : selectedPart === "lid"
+      ? (edgePicture(design)
+        ? { label: "Depth", value: design.relief.edgeLid, min: 6.8, max: 10, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, relief: { ...d.relief, edgeLid: v } })) }
+        : { label: "Height", value: design.relief.lid, min: 1, max: 8, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, relief: { ...d.relief, lid: v } })) })
+      : selectedPart === "shell"
+        ? { label: "Size", value: design.shape.size, min: 28, max: 90, step: 0.5, onChange: (v: number) => setDesign((d) => ({ ...d, shape: { ...d.shape, size: v } })) }
+        : selectedPart === "charm"
+          ? { label: "Ring", value: design.charm.ring, min: 3, max: 12, step: 0.1, onChange: (v: number) => setDesign((d) => ({ ...d, charm: { ...d.charm, ring: v } })) }
+          : selectedPart?.startsWith("sculpt-")
+            ? { label: "Scale", value: design.partSizes?.[selectedPart] ?? 1, min: 0.5, max: 1.8, step: 0.05, onChange: (v: number) => setDesign((d) => ({ ...d, partSizes: { ...d.partSizes, [selectedPart]: v } })) }
+            : undefined;
   const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
   const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
 
@@ -452,7 +493,8 @@ export default function Studio() {
         <div className={cx("absolute inset-0", compactSwitch && "!bottom-[45%]")}>
         {view !== "unavailable" && (
           <Viewport3D active={view === "3d"} onUnavailable={onUnavailable}
-            model={model} selected={selected} onSelect={pickText} picked={pick} onPick={onPick} animKey={animKey} building={building}
+            model={model} selected={selected} onSelect={pickText} selectedPart={selectedPart}
+            onPartSelect={(k) => { setSelectedPart(k); if (k) { setPicked([]); setMulti(false); } }} partColor={partColor} partSize={partSize} picked={pick} onPick={onPick} animKey={animKey} building={building}
             starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             mxName={mxName} onMxName={setMxName}
