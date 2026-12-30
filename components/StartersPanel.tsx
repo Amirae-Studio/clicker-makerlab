@@ -50,7 +50,7 @@ export default function StartersPanel({ open, model, building, set, project, onP
         <Btn variant="ghost" className="!gap-1 !px-2" onClick={() => setBrowsing(true)}><ChevronLeft className="size-4" />All starters</Btn>
         <span className="min-w-0 flex-1 truncate text-right text-[13.5px] font-bold">{STARTERS[starter].name}</span>
         <Image src={asset(starter === "cactus" ? cactusPreset(design.sculpt.cactus, design.sculpt.playful).image
-          : isFlower(starter) ? flowerPreset(starter, design.sculpt.flowerLook).image : `/starters/${starter}.png`)} width={43} height={36} unoptimized alt=""
+          : isFlower(starter) ? flowerPreset(starter, design.sculpt.flowerLook).image : `/starters/${starter}.webp`)} width={43} height={36} unoptimized alt=""
           className="shrink-0 rounded-lg bg-(--preview-bg) dark:bg-transparent" style={previewStyle(starter)} />
       </div>
       <StarterPanel d={design} set={set} model={model} />
@@ -73,7 +73,7 @@ export default function StartersPanel({ open, model, building, set, project, onP
                     starter === id ? "border-accent bg-accent-soft text-accent"
                       : "border-line hover:border-line-2 dark:border-transparent dark:bg-sunk dark:text-ink-2 dark:hover:bg-line")}>
                   <span className="grid place-items-center bg-(--preview-bg) py-1.5 dark:bg-transparent" style={previewStyle(id)}>
-                    <Image src={asset(`/starters/${id}.png`)} width={108} height={90} unoptimized alt=""
+                    <Image src={asset(`/starters/${id}.webp`)} width={108} height={90} unoptimized alt=""
                       className="drop-shadow-[0_5px_4px_#57273826] transition-transform group-hover:scale-105" />
                   </span>
                   <span className="block py-1.5">{STARTERS[id].name}</span>

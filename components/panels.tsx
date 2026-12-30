@@ -822,7 +822,7 @@ export function TolerancePanel({ d, set, model, art }: PanelProps) {
 }
 
 /* ---------------- Project ---------------- */
-export function ProjectPanel({ d, set, model, onSave, onLoad, onStl, name, setName }: PanelProps & { onSave: () => void; onLoad: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
+export function ProjectPanel({ d, set, model, onSave, onOpen, onSaveFile, onOpenFile, onStl, name, setName }: PanelProps & { onSave: () => void; onOpen: () => void; onSaveFile: () => void; onOpenFile: () => void; onStl: () => void; name: string; setName: (s: string) => void }) {
   const { filaments: cols } = useContext(PaletteContext);
   const plate = d.colors.plate;
   const setPlate = (v: string) => set((dd) => ({ ...dd, colors: { ...dd.colors, plate: v } }));
@@ -831,9 +831,12 @@ export function ProjectPanel({ d, set, model, onSave, onLoad, onStl, name, setNa
       <Section title="Project">
         <div><Label>Name</Label><input value={name} onChange={(e) => setName(e.target.value)} className="mt-2 w-full rounded-xl border border-line bg-panel px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-accent/40" /></div>
         <div className="grid grid-cols-2 gap-2">
-          <Btn variant="outline" onClick={onSave}>Save project</Btn>
-          <Btn variant="outline" onClick={onLoad}>Open project</Btn>
+          <Btn variant="outline" disabled={!model} onClick={onSave}>Save</Btn>
+          <Btn variant="outline" onClick={onOpen}>Open</Btn>
+          <Btn variant="outline" onClick={onSaveFile}>Save to a file</Btn>
+          <Btn variant="outline" onClick={onOpenFile}>Open a file</Btn>
         </div>
+        <Note>Save keeps your clicker in this browser. A file is a backup you can move to another device.</Note>
         <Btn variant="soft" className="w-full" disabled={!model} onClick={onStl}>Download STL pack (zip)</Btn>
       </Section>
       {model && (

@@ -108,7 +108,6 @@ export interface Design {
     /** position as seen from below, from the middle of the switch */
     x: number; y: number; rot: number; spacing: number; curve: number };
   fit: { mxClearance: boolean; travel: number; seat: number; skirtGap: number; sockScale: number; capScale: number; fuse: boolean; guide: boolean; guideWall: number; guideDepth: number; autoGrow: boolean; preset: "snug" | "standard" | "loose" | "custom" };
-  bed: string;
 }
 
 export const uid = () => Math.random().toString(36).slice(2, 9);
@@ -131,17 +130,10 @@ export const DEFAULT_DESIGN: Design = {
   under: { text: "", font: "Fredoka", size: 6, depth: 0.6, feet: false, floor: 2,
     inlay: false, color: "#1f2937", mark: "none", markColor: "#fbbf24", markSize: 1.2, x: 0, y: 0, rot: 0, spacing: 0.3, curve: 0 },
   fit: { mxClearance: false, travel: 4.6, seat: 0.4, skirtGap: 0.5, sockScale: 1, capScale: 1, fuse: true, guide: true, guideWall: 1.6, guideDepth: 3, autoGrow: true, preset: "standard" },
-  bed: "a1",
 };
 
-export const BEDS: { id: string; label: string; w: number; d: number }[] = [
-  { id: "a1", label: "Bambu A1 · P1 · X1", w: 256, d: 256 },
-  { id: "a1mini", label: "Bambu A1 mini", w: 180, d: 180 },
-  { id: "h2d", label: "Bambu H2D", w: 325, d: 320 },
-  { id: "mk4", label: "Prusa MK4 / Core One", w: 250, d: 210 },
-  { id: "mini", label: "Prusa MINI", w: 180, d: 180 },
-  { id: "ender", label: "Ender 3 / K1", w: 220, d: 220 },
-];
+/** Plate size in mm. MakerLab asks for the actual printer when exporting. */
+export const BED = { w: 256, d: 256 };
 
 export const SWATCHES = [
   "#fdfcf8", "#f5f0e6", "#fde68a", "#fbbf24", "#fb923c", "#ef4444", "#f472b6", "#fbcfe8",
@@ -233,7 +225,7 @@ export function starterDesign(id: Starter, current = DEFAULT_DESIGN): Design {
   const character = isCollectible(id) ? COLLECTIBLES[id] : isIceCream(id) ? ICE_CREAMS[id] : isBurger(id) ? BURGERS[id] : null;
   const loop = !plant && !["cupcake", "latte", "cocoa", "panic", "mushroom", "cat"].includes(id);
   return {
-    ...d, starter: id, bed: current.bed,
+    ...d, starter: id,
     sculpt: { ...DEFAULT_SCULPT, hat: id === "ghost" ? "Witch" : "None", label: id === "panic" ? "PANIC" : id === "cat" ? "MEOW" : "",
       ...(plant && { pot: plant.pot, bloom: 75 }),
       ...preset?.sculpt,

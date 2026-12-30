@@ -132,7 +132,7 @@ createServer(async (req, res) => {
     const body = [];
     req.on("data", (c) => body.push(c)).on("end", () => {
       mkdirSync(dirname(out + name), { recursive: true });
-      const file = name.startsWith("gallery-") ? root + "public/starters/" + name.slice(8) + ".png" : out + name + ".webp";
+      const file = name.startsWith("gallery-") ? root + "public/starters/" + name.slice(8) + ".webp" : out + name + ".webp";
       writeFileSync(file, Buffer.concat(body));
       res.end();
     });

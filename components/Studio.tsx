@@ -3,28 +3,30 @@ import dynamic from "next/dynamic";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   Shapes, Type, Box as ShellIcon, Grid3x3, Paintbrush, Keyboard, KeyRound, FlipVertical2, Ruler, FolderOpen, ImagePlus, LayoutGrid, X,
-  Crown, Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Printer, Play, Hand,
+  Crown, Undo2, Redo2, RotateCcw, Moon, Sun, Download, Box, Square, Scissors, ChevronDown, Loader2, AlertTriangle, Sparkles, UnfoldVertical, Play, Hand,
 } from "lucide-react";
 import { DEFAULT_CLICKER } from "@/lib/defaultClicker";
-import { DEFAULT_DESIGN, BEDS, edgePicture, starterDesign, type Artwork, type PieceEdit } from "@/lib/types";
+import { DEFAULT_DESIGN, BED, edgePicture, starterDesign, type Artwork, type PieceEdit } from "@/lib/types";
 import type { SwitchName } from "@/lib/clickSound";
 import type { SwitchView } from "@/lib/cherryMx";
 import { HAND_CREDIT, HAND_LENGTH } from "@/lib/hand";
 import { readKitItem, type KitProject, type Project } from "@/lib/starterKits";
-import type { Starter } from "@/lib/starters";
+import { STARTERS, type Starter } from "@/lib/starters";
 import { artworkFromFile } from "@/lib/vectorize";
 import { mmToArt } from "@/lib/build";
 import type { Picked, PickHit } from "./Viewport3D";
 import { pickerPalette, replaceFilament } from "@/lib/colors";
 import { export3mf, exportStlZip, download, filamentColors, printGroups, readProjectFile, TWEMOJI_CREDIT, zipProject } from "@/lib/export3mf";
 import { exportObj } from "@/lib/exportObj";
-import { renderCover } from "@/lib/clickerPreview";
+import { renderCover, renderThumbnail } from "@/lib/clickerPreview";
+import { getSaved, putSaved, type SavedClicker } from "@/lib/savedClickers";
 import { HostContext } from "@/lib/host";
 import { canAuthor } from "@/lib/assets";
 import { isProStarter, proNeeds, proUses, type ProUse } from "@/lib/pro";
 import { useHistory } from "./useHistory";
 import { useProGate } from "./Pro";
 import { FitDialog, type ExportState, type Format } from "./FitDialog";
+import { SavedDialog } from "./SavedDialog";
 import { useModel } from "./useModel";
 import { Btn, ColorPick, cx, PaletteContext } from "./ui";
 import { Logo } from "./Logo";
@@ -90,7 +92,7 @@ function InfoNote({ text, hidden }: { text: string; hidden: boolean }) {
 export default function Studio() {
   const host = useContext(HostContext);
   const h = useHistory(DEFAULT_CLICKER);
-  const { design, art, name, locked, pro, included, setDesign, setArt, setName, setLocked } = h;
+  const { design, art, name, locked, pro, included, doc, setDesign, setArt, setName, setLocked } = h;
   const [tab, setTab] = useState<Tab | null>("starters");
   const [advanced, setAdvanced] = useState(false);
   const [view, setView] = useState<"3d" | "2d" | "unavailable">("3d");
@@ -110,7 +112,7 @@ export default function Studio() {
   const inHand = hand && !split && !cut && !inspection;
   const toggleHand = () => { setHand(!inHand); if (!inHand) { setMxView(null); setExploded(false); setSlice(false); } };
   const changeView = (mode: SwitchView) => { setView("3d"); setMxView(mode); };
-  const startPlay = () => { setPlayView(inspection === "exploded" ? null : inspection); setPlay(true); setView("3d"); setBedOpen(false); setTab(null); };
+  const startPlay = () => { setPlayView(inspection === "exploded" ? null : inspection); setPlay(true); setView("3d"); setTab(null); };
   const endPlay = useCallback(() => setPlay(false), []);
   const onUnavailable = useCallback(() => {
     setPlay(false);
@@ -126,8 +128,8 @@ export default function Studio() {
     } catch { /* Keep the choice for this session if storage is blocked. */ }
   };
   const [selected, setSelected] = useState<string | null>(null);
-  const [bedOpen, setBedOpen] = useState(false);
   const [exporting, setExporting] = useState<ExportState | null>(null);
+  const [showSaved, setShowSaved] = useState(false);
   const exportId = useRef(0);
   const closeExport = () => { exportId.current++; setExporting(null); };
   useEffect(() => () => { exportId.current++; }, []);
@@ -194,7 +196,7 @@ export default function Studio() {
   const { reset } = h;
   const onNewArt = useCallback((a: Artwork) => {
     if (design.starter || design === DEFAULT_CLICKER.design) {
-      reset({ name, design: { ...DEFAULT_DESIGN, bed: design.bed, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
+      reset({ name, design: { ...DEFAULT_DESIGN, colors: { ...DEFAULT_DESIGN.colors, plate: design.colors.plate } }, art: a });
     } else setArt(a);
     setView(previous => previous === "unavailable" ? previous : "3d");
   }, [design, name, reset, setArt]);
@@ -218,8 +220,8 @@ export default function Studio() {
   };
 
   const project: Project = { v: 1, name, design, art, locked: design.shape.lock ? locked : undefined, pro, included };
-  const openProject = (item: Project) => {
-    reset({ name: item.name, design: item.design, art: item.art, locked: item.locked, pro: item.pro, included: item.included });
+  const openProject = (item: Project, savedAs?: string) => {
+    reset({ name: item.name, design: item.design, art: item.art, locked: item.locked, pro: item.pro, included: item.included, doc: savedAs });
     showClicker();
   };
   const openKit = async (item: KitProject) => {
@@ -230,7 +232,7 @@ export default function Studio() {
 
   // keyboard + paste
   useEffect(() => {
-    if (exporting) return;
+    if (exporting || showSaved) return;
     const k = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input,textarea")) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) h.redo(); else h.undo(); }
@@ -244,9 +246,8 @@ export default function Studio() {
     };
     window.addEventListener("keydown", k); window.addEventListener("paste", p);
     return () => { window.removeEventListener("keydown", k); window.removeEventListener("paste", p); };
-  }, [h, onNewArt, exporting]);
+  }, [h, onNewArt, exporting, showSaved]);
 
-  const bed = BEDS.find((b) => b.id === design.bed) ?? BEDS[0];
   const fileName = name.trim().slice(0, 100) || "clicker";
   const doExport = async (format: Format, optimize = false) => {
     if (!model || building) return;
@@ -269,7 +270,7 @@ export default function Studio() {
         return;
       }
       if (repair) {
-        reset({ name, design: repair.design, art, locked, pro, included });
+        reset({ name, design: repair.design, art, locked, pro, included, doc });
         setExporting({ format, phase: "fixed", changes: repair.changes });
         return;
       }
@@ -284,7 +285,7 @@ export default function Studio() {
         if (id !== exportId.current) return;
         if (!done) { setExporting(null); return; }
       } else {
-        const file = format === "3MF" ? await export3mf(model.parts, bed.w, bed.d, name, !!art?.twemoji)
+        const file = format === "3MF" ? await export3mf(model.parts, BED.w, BED.d, name, !!art?.twemoji)
           : await exportStlZip(model.parts, !!art?.twemoji);
         if (id !== exportId.current) return;
         download(file, fileName + (format === "3MF" ? ".3mf" : "-stl.zip"));
@@ -299,6 +300,31 @@ export default function Studio() {
     }
   };
   const save = async () => {
+    if (building) return;
+    // Most people never name their clicker, and a list full of "my-clicker" says nothing.
+    const typed = name.trim();
+    const picture = art?.src === DEFAULT_CLICKER.art?.src ? "Love" : art?.name.replace(/\.\w{2,4}$/, "");
+    const label = typed && typed !== DEFAULT_CLICKER.name ? typed : (design.starter ? STARTERS[design.starter].name : picture) || typed || "Clicker";
+    let preview: string | undefined;
+    try { if (model) preview = renderThumbnail(model, design); } catch { /* A missing picture shouldn’t stop the save. */ }
+    try {
+      await putSaved({ id: doc, name: label, savedAt: Date.now(), preview }, { ...project, name: label });
+      setToast(`“${label}” saved in this browser`);
+    } catch (error) {
+      setToast(error instanceof DOMException && error.name === "QuotaExceededError"
+        ? "This browser’s storage is full. Delete a saved clicker, or use Project → Save to a file."
+        : "This browser is blocking storage. Use Project → Save to a file instead.");
+    }
+  };
+  /** Throws if the clicker is gone or unreadable. The dialog says so. */
+  const openSaved = async (saved: SavedClicker) => {
+    const item = readKitItem(await getSaved(saved.id), saved.name);
+    if (!item) throw new Error("Unreadable project");
+    openProject(item, saved.id);
+    setShowSaved(false);
+    setToast(`“${saved.name}” opened`);
+  };
+  const saveFile = async () => {
     const json = JSON.stringify(project);
     if (!host) return download(new Blob([json], { type: "application/json" }), `${fileName}.makerlab.json`);
     if (!model) return setToast("Wait for the clicker to finish building, then save again");
@@ -306,12 +332,12 @@ export default function Studio() {
       const saved = await host.exportFile({
         format: "zip", fileName: `${fileName}.makerlab.zip`, coverImage: renderCover(model, design), buffer: await zipProject(json, fileName),
       }, { print: false });
-      if (saved) setToast("Project saved. Use Open with the zip to carry on later.");
+      if (saved) setToast("Project saved. Use Open a file with the zip to carry on later.");
     } catch (error) {
       setToast(error instanceof Error ? error.message : "Couldn’t save the project");
     }
   };
-  const load = () => {
+  const openFile = () => {
     const i = document.createElement("input");
     i.type = "file"; i.accept = ".json,.zip";
     i.onchange = async () => {
@@ -320,6 +346,7 @@ export default function Studio() {
         const item = readKitItem(JSON.parse(await readProjectFile(f)), name);
         if (!item) throw new Error();
         openProject(item);
+        setShowSaved(false);
         setToast("Project opened");
       } catch { setToast("That file isn't a Clicker Labs project"); }
     };
@@ -338,7 +365,7 @@ export default function Studio() {
       case "charm": return <CharmPanel {...props} />;
       case "under": return <UndersidePanel {...props} />;
       case "fit": return <TolerancePanel {...props} />;
-      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onLoad={load} onStl={() => doExport("STL")} />;
+      case "project": return <ProjectPanel {...props} model={building ? null : model} name={name} setName={setName} onSave={save} onOpen={() => setShowSaved(true)} onSaveFile={saveFile} onOpenFile={openFile} onStl={() => doExport("STL")} />;
       default: return null;
     }
   })();
@@ -361,7 +388,7 @@ export default function Studio() {
   const { filaments } = palette;
   const changeFilament = (from: string, to: string) => {
     if (building || from === to.toLowerCase()) return;
-    reset({ name, locked, pro, included, ...replaceFilament(design, art, from, to) });
+    reset({ name, locked, pro, included, doc, ...replaceFilament(design, art, from, to) });
   };
   const moveText = (id: string, x: number, y: number) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x, y } : t)) }));
   const pickText = (id: string | null) => { setSelected(id); if (id) setTab("text"); };
@@ -378,6 +405,7 @@ export default function Studio() {
   return (
     <div className="flex h-full flex-col bg-bg text-ink">
       {proDialog}
+      {showSaved && <SavedDialog close={() => setShowSaved(false)} onOpen={openSaved} onFile={openFile} />}
       {exporting && <FitDialog state={exporting} ready={!!model && !building} close={closeExport} run={doExport} />}
       {/* top bar */}
       <header className="flex h-[60px] shrink-0 items-center gap-3 border-b border-line bg-panel px-4">
@@ -400,27 +428,11 @@ export default function Studio() {
           <button type="button" title="Light" aria-pressed={!dark} onClick={() => chooseTheme(false)} className={cx("grid size-7 place-items-center rounded-full transition", !dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Sun className="size-3.5" /></button>
           <button type="button" title="Dark" aria-pressed={dark} onClick={() => chooseTheme(true)} className={cx("grid size-7 place-items-center rounded-full transition", dark ? "bg-panel text-ink shadow-sm" : "text-muted")}><Moon className="size-3.5" /></button>
         </div>
-        <div className="relative">
-          <button type="button" onClick={() => setBedOpen(!bedOpen)} title="Printer bed"
-            className={cx("flex h-9 items-center gap-1.5 rounded-[10px] px-2.5 text-[13px] font-semibold transition", bedOpen ? "bg-sunk text-ink" : "text-ink-2 hover:bg-sunk hover:text-ink")}>
-            <Printer className="size-4" />{bed.label.split(" ")[0]}<ChevronDown className="size-3.5" />
-          </button>
-          {bedOpen && (
-            <div className="pop-in absolute right-0 z-40 mt-2 w-60 rounded-2xl border border-line bg-panel p-1.5 shadow-soft">
-              {BEDS.map((b) => (
-                <button key={b.id} type="button" onClick={() => { setDesign((d) => ({ ...d, bed: b.id })); setBedOpen(false); }}
-                  className={cx("flex w-full justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-sunk", b.id === bed.id && "bg-accent-soft font-semibold")}>
-                  {b.label}<span className="text-muted">{b.w}×{b.d}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
         {access?.offers.pro && !access.pro && (
           <Btn variant="outline" className="h-9 shrink-0 !gap-1.5" title="See what Pro adds" onClick={() => void ask(null)}><Crown className="size-4 text-accent" />Pro</Btn>
         )}
-        <Btn variant="outline" className="h-9" onClick={load}>Open</Btn>
-        <Btn variant="outline" className="h-9" onClick={save}>Save</Btn>
+        <Btn variant="outline" className="h-9" onClick={() => setShowSaved(true)}>Open</Btn>
+        <Btn variant="outline" className="h-9" onClick={save} disabled={building}>Save</Btn>
         <button type="button" className="export-key shrink-0 whitespace-nowrap" onClick={() => doExport("3MF")} disabled={!model || building || !!exporting || (host ? !host.ready : false)}><Download className="size-4" />Export 3MF</button>
       </header>
 
@@ -464,7 +476,7 @@ export default function Studio() {
             starter={design.starter} glow={design.starter === "ghost" && design.sculpt.glow} focus={tab === "text" && (design.texts.find((t) => t.id === selected) ?? design.texts.at(-1))?.surface === "underside" ? "under" : tab} inset={tab && wide ? 356 : 0} onOpen={(t) => openTab(t as Tab)} play={play} onPlayEnd={endPlay}
             onMoveText={(id, dx, dy) => setDesign((d) => ({ ...d, texts: d.texts.map((t) => (t.id === id ? { ...t, x: Math.round((t.x + dx) * 10) / 10, y: Math.round((t.y + dy) * 10) / 10 } : t)) }))}
             mxName={mxName} onMxName={setMxName}
-            opts={{ hand: inHand, exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed, plate, dark }} />
+            opts={{ hand: inHand, exploded: split, slice: cut, isolated: inspection === "isolated", depth: inspection && !split ? mxDepth : 0, bed: BED, plate, dark }} />
         )}
         {view !== "3d" && (
           <Canvas2D model={model} design={design} art={art} selected={selected} dark={dark} picked={pick} onPick={onPick}

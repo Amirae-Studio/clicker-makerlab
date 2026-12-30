@@ -69,7 +69,7 @@ for (const name of await (await fetch("/pictures.json")).json()) {
   ctx.imageSmoothingQuality = "high";
   const width = small.height * W / H;
   ctx.drawImage(renderer.domElement, (w - width) / 2, 0, width, small.height);
-  const blob = await new Promise((done) => small.toBlob(done, gallery ? "image/png" : "image/webp", .86));
+  const blob = await new Promise((done) => small.toBlob(done, "image/webp", gallery ? .88 : .86));
   await fetch("/" + name, { method: "POST", body: blob });
   small.style.width = "110px";
   const figure = Object.assign(document.createElement("figure"), { style: "display:inline-block;margin:2px;text-align:center" });

@@ -1,16 +1,19 @@
 "use client";
 import { useCallback, useRef, useState } from "react";
-import type { Artwork, Design } from "@/lib/types";
+import { uid, type Artwork, type Design } from "@/lib/types";
 import type { Project } from "@/lib/starterKits";
 
-type Snapshot = Omit<Project, "v">;
+type Content = Omit<Project, "v">;
+/** `doc` is the clicker being edited, and the id it is saved under. Undoing past "open" returns to the earlier one. */
+type Snapshot = Content & { doc: string };
+const newDoc = () => uid() + uid();
 
 /**
  * Design state with undo / redo. Rapid edits (slider drags) are folded
  * into one history step.
  */
-export function useHistory(initial: Snapshot) {
-  const [h, setH] = useState({ cur: initial, past: [] as Snapshot[], future: [] as Snapshot[] });
+export function useHistory(initial: Content) {
+  const [h, setH] = useState(() => ({ cur: { ...initial, doc: newDoc() } as Snapshot, past: [] as Snapshot[], future: [] as Snapshot[] }));
   const last = useRef(0);
 
   const commit = useCallback((next: (s: Snapshot) => Snapshot) => {
@@ -41,9 +44,11 @@ export function useHistory(initial: Snapshot) {
     last.current = 0;
     setH((st) => (st.future.length ? { cur: st.future[0], past: [...st.past, st.cur], future: st.future.slice(1) } : st));
   }, []);
-  const reset = useCallback((s: Snapshot) => {
+  /** Switch to another clicker: a saved one keeps its `doc`, anything else becomes a new one. */
+  const reset = useCallback((s: Content & { doc?: string }) => {
+    const next = { ...s, doc: s.doc ?? newDoc() };
     last.current = 0;
-    commit(() => s);
+    commit(() => next);
     last.current = 0;
   }, [commit]);
 

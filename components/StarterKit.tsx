@@ -44,7 +44,7 @@ function PreviewBuilder({ project, onBuilt }: {
 }
 
 const GALLERIES: { id: Gallery; label: string; image: string }[] = [
-  { id: "models", label: "3D clickers", image: "/starters/burger.png" },
+  { id: "models", label: "3D clickers", image: "/starters/burger.webp" },
   { id: "kit", label: "Picture clickers", image: "/options/type-fitted.webp" },
 ];
 

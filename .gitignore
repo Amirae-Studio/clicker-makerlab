@@ -42,3 +42,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# demo videos, showcase GIFs and kit downloads: too big for Git
+/showcase/
+/makerlab/*.gif
+*.mp4
+*.zip

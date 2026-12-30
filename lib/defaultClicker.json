@@ -161,8 +161,7 @@
       "guideDepth": 3,
       "autoGrow": true,
       "preset": "standard"
-    },
-    "bed": "a1"
+    }
   },
   "art": {
     "name": "f2d442f2086ec8e071bbdd8c05be4ebc.jpg",

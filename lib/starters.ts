@@ -126,7 +126,7 @@ export function cactusPreset(cactus: Cactus, playful = false) {
     ...alt?.settings,
   };
   return {
-    name: alt?.name ?? name, image: `/options/cactus/${playful ? "alt-" : ""}${cactus}.png`, sculpt,
+    name: alt?.name ?? name, image: `/options/cacti/${playful ? "alt-" : ""}${cactus}.webp`, sculpt,
     colors: {
       shell, charm: shell, lid: pebbles ? CACTUS_SOIL.Pebbles : CACTUS_SOIL.Sand, leaf: alt?.leaf ?? CACTUS_GREENS[green],
       accent: alt?.accent ?? BLOOMS[petals], cream: GLAZES.Ivory, extra: sculpt.cactusFlower === "Star" ? GLAZES.Ivory : "#ffc032",
@@ -155,7 +155,7 @@ export const isFlower = (id?: string | null): id is Flower => id === "rose" || i
 export function flowerPreset(id: Flower, look = 0) {
   const p = FLOWERS[id][look];
   return {
-    name: p.name, image: `/options/flowers/${id}-${look}.png`,
+    name: p.name, image: `/options/flowers/${id}-${look}.webp`,
     sculpt: { flowerLook: look, pot: "Vase" as const, pebbles: false, petalCount: p.count,
       plantHeight: p.height, flowerSize: p.size, bloom: p.bloom },
     colors: { shell: p.shell, charm: p.shell, trim: FLOWER_COLORS[p.trim], accent: FLOWER_COLORS[p.petals],

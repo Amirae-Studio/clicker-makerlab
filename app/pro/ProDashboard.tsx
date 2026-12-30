@@ -138,7 +138,7 @@ export default function ProDashboard() {
                 <div style={grid}>
                   {ids.map(id => (
                     <Card key={id} name={STARTERS[id].name} pro={isPro("starters", id)} onChange={pro => change("starters", [id], pro)}>
-                      <Image src={`/starters/${id}.png`} width={96} height={80} unoptimized alt="" />
+                      <Image src={`/starters/${id}.webp`} width={96} height={80} unoptimized alt="" />
                     </Card>
                   ))}
                 </div>

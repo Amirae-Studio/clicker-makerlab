@@ -128,6 +128,12 @@ export function createPreviewRenderer(scale = 1, type = "image/webp") {
   };
 }
 
+/** One small picture, for the list of saved clickers. */
+export function renderThumbnail(model: Model, design: Design) {
+  const renderer = createPreviewRenderer();
+  try { return renderer.render(model, design); } finally { renderer.dispose(); }
+}
+
 /** A larger PNG of the assembled clicker, for MakerLab's export window. */
 export function renderCover(model: Model, design: Design) {
   const renderer = createPreviewRenderer(1024 / width, "image/png");
